@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+if (typeof globalThis.DOMMatrix === 'undefined') globalThis.DOMMatrix = class DOMMatrix {};
 const { PDFParse } = require('pdf-parse');
 const mammoth = require('mammoth');
 const { createWorker } = require('tesseract.js');
@@ -158,12 +159,10 @@ async function extractText(document) {
   if (isPdf) {
     let text = '';
     try {
-      const parser = new PDFParse({ data: document.content });
       try {
-        const result = await parser.getText();
+        const result = await new PDFParse({ data: document.content }).getText();
         text = String(result.text || '').trim();
       } finally {
-        await parser.destroy();
       }
     } catch (error) {
       if (isEncryptedDocumentError(error)) {
