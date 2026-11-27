@@ -1744,8 +1744,20 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
   }));
 
   // UAE National Control List — admin read endpoints (OCP: new routes, existing unchanged)
+  // Stats are expensive (full table scan on Supabase) — cache for 5 minutes
+  let uaeStatsCache = null;
+  let uaeStatsCachedAt = 0;
+  const UAE_STATS_TTL_MS = 5 * 60 * 1000;
+
   router.get('/uae-control-list/stats', ...platformChain, asyncHandler(async (request, response) => {
     const client = response.locals.dbClient;
+    const now = Date.now();
+    if (uaeStatsCache && (now - uaeStatsCachedAt) < UAE_STATS_TTL_MS) {
+      await client.query('ROLLBACK');
+      client.release();
+      response.locals.dbClient = null;
+      return response.status(200).json(uaeStatsCache);
+    }
     const [statsResult, lastImportResult] = await Promise.all([
       client.query(
         `SELECT
@@ -1760,10 +1772,12 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
         `SELECT imported_at FROM uae_control_list_entries ORDER BY imported_at DESC LIMIT 1`
       )
     ]);
-    return {
+    uaeStatsCache = {
       stats: statsResult.rows[0],
       last_imported_at: lastImportResult.rows[0]?.imported_at || null
     };
+    uaeStatsCachedAt = now;
+    return uaeStatsCache;
   }));
 
   router.get('/uae-control-list/search', ...platformChain, asyncHandler(async (request, response) => {

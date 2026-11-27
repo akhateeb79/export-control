@@ -4,7 +4,7 @@ const OpenAI = require('openai');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 const GROQ_FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || 'openai/gpt-oss-20b';
 // DOCUMENT agent uses a high-context model; configurable via env
 const GROQ_DOCUMENT_MODEL = process.env.GROQ_DOCUMENT_MODEL || 'openai/gpt-oss-120b';
