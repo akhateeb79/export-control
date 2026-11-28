@@ -71,7 +71,7 @@ export default function UaeControlList() {
       )}
 
       {stats && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+        <div className="grid grid-cols-5 gap-4">
           {[
             { label: 'Total Entries',    value: stats.stats?.total?.toLocaleString() },
             { label: 'Controlled',       value: stats.stats?.controlled?.toLocaleString() },
