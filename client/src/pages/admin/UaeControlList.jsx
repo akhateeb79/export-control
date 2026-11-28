@@ -113,9 +113,9 @@ export default function UaeControlList() {
         <button
           onClick={handleImport}
           disabled={importing}
-          className="rounded border border-cyan-700 bg-cyan-900/30 px-3 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-800/40 disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: 'var(--cd-accent-primary,#06b6d4)', color: '#fff', border: 'none', borderRadius: 6, padding: '5px 14px', fontSize: 12, fontWeight: 600, cursor: importing ? 'not-allowed' : 'pointer', opacity: importing ? 0.6 : 1 }}
         >
-          {importing ? 'Importing…' : 'Refresh Import'}
+          {importing ? 'Importing…' : '↻ Refresh Import'}
         </button>
         {importResult && (
           <p className={`text-xs ${importResult.ok ? 'text-green-400' : 'text-red-400'}`}>
@@ -190,23 +190,23 @@ export default function UaeControlList() {
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm text-slate-400">
+      {total > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13, color: 'var(--cd-text-muted,#94a3b8)' }}>
           <span>{total.toLocaleString()} entries · page {page} of {totalPages}</span>
-          <div className="flex gap-2">
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               disabled={page === 1}
               onClick={() => setPage((p) => p - 1)}
-              className="rounded border border-slate-600 px-3 py-1 disabled:opacity-40 hover:bg-slate-700"
+              style={{ background: 'var(--cd-bg-surface-raised,#1e293b)', border: '1px solid var(--cd-border-default,#334155)', borderRadius: 6, padding: '5px 14px', fontSize: 12, fontWeight: 600, color: 'var(--cd-text-primary,#f1f5f9)', cursor: page === 1 ? 'not-allowed' : 'pointer', opacity: page === 1 ? 0.4 : 1 }}
             >
-              Previous
+              ← Previous
             </button>
             <button
               disabled={page === totalPages}
               onClick={() => setPage((p) => p + 1)}
-              className="rounded border border-slate-600 px-3 py-1 disabled:opacity-40 hover:bg-slate-700"
+              style={{ background: 'var(--cd-bg-surface-raised,#1e293b)', border: '1px solid var(--cd-border-default,#334155)', borderRadius: 6, padding: '5px 14px', fontSize: 12, fontWeight: 600, color: 'var(--cd-text-primary,#f1f5f9)', cursor: page === totalPages ? 'not-allowed' : 'pointer', opacity: page === totalPages ? 0.4 : 1 }}
             >
-              Next
+              Next →
             </button>
           </div>
         </div>
