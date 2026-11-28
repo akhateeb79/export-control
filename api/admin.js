@@ -1750,38 +1750,39 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
   const UAE_STATS_TTL_MS = 5 * 60 * 1000;
 
   router.get('/uae-control-list/stats', ...platformChain, asyncHandler(async (request, response) => {
-    const client = response.locals.dbClient;
     const now = Date.now();
     if (uaeStatsCache && (now - uaeStatsCachedAt) < UAE_STATS_TTL_MS) {
+      const client = response.locals.dbClient;
       await client.query('ROLLBACK');
       client.release();
       response.locals.dbClient = null;
       return response.status(200).json(uaeStatsCache);
     }
-    const [statsResult, lastImportResult] = await Promise.all([
-      client.query(
-        `SELECT
-           COUNT(*)::int AS total,
-           COUNT(*) FILTER (WHERE controlled_good)::int AS controlled,
-           COUNT(*) FILTER (WHERE needs_declaration)::int AS needs_declaration,
-           COUNT(*) FILTER (WHERE good_type = 'Chemical')::int AS chemicals,
-           COUNT(*) FILTER (WHERE good_type != 'Chemical')::int AS strategic_goods
-         FROM uae_control_list_entries`
-      ),
-      client.query(
-        `SELECT imported_at FROM uae_control_list_entries ORDER BY imported_at DESC LIMIT 1`
-      )
-    ]);
-    uaeStatsCache = {
-      stats: statsResult.rows[0],
-      last_imported_at: lastImportResult.rows[0]?.imported_at || null
-    };
-    uaeStatsCachedAt = now;
-    return uaeStatsCache;
+    return complete(request, response, async (client) => {
+      const [statsResult, lastImportResult] = await Promise.all([
+        client.query(
+          `SELECT
+             COUNT(*)::int AS total,
+             COUNT(*) FILTER (WHERE controlled_good)::int AS controlled,
+             COUNT(*) FILTER (WHERE needs_declaration)::int AS needs_declaration,
+             COUNT(*) FILTER (WHERE good_type = 'Chemical')::int AS chemicals,
+             COUNT(*) FILTER (WHERE good_type != 'Chemical')::int AS strategic_goods
+           FROM uae_control_list_entries`
+        ),
+        client.query(
+          `SELECT imported_at FROM uae_control_list_entries ORDER BY imported_at DESC LIMIT 1`
+        )
+      ]);
+      uaeStatsCache = {
+        stats: statsResult.rows[0],
+        last_imported_at: lastImportResult.rows[0]?.imported_at || null
+      };
+      uaeStatsCachedAt = now;
+      return uaeStatsCache;
+    });
   }));
 
   router.get('/uae-control-list/search', ...platformChain, asyncHandler(async (request, response) => {
-    const client = response.locals.dbClient;
     const q = String(request.query.q || '').trim();
     const type = request.query.type || null;
     const page = Math.max(1, Number(request.query.page) || 1);
@@ -1804,18 +1805,20 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const [rows, countResult] = await Promise.all([
-      client.query(
-        `SELECT id, seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
-                controlled_good, needs_declaration, under_list_of, imported_at
-           FROM uae_control_list_entries ${where}
-          ORDER BY seq_no
-          LIMIT ${pageSize} OFFSET ${offset}`,
-        params
-      ),
-      client.query(`SELECT COUNT(*)::int AS total FROM uae_control_list_entries ${where}`, params)
-    ]);
-    return { entries: rows.rows, total: countResult.rows[0].total, page, page_size: pageSize };
+    return complete(request, response, async (client) => {
+      const [rows, countResult] = await Promise.all([
+        client.query(
+          `SELECT id, seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
+                  controlled_good, needs_declaration, under_list_of, imported_at
+             FROM uae_control_list_entries ${where}
+            ORDER BY seq_no
+            LIMIT ${pageSize} OFFSET ${offset}`,
+          params
+        ),
+        client.query(`SELECT COUNT(*)::int AS total FROM uae_control_list_entries ${where}`, params)
+      ]);
+      return { entries: rows.rows, total: countResult.rows[0].total, page, page_size: pageSize };
+    });
   }));
 
   return router;
