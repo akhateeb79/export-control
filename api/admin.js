@@ -1821,6 +1821,16 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
     });
   }));
 
+  router.post('/uae-control-list/import', ...platformChain, asyncHandler(async (request, response) => {
+    return complete(request, response, async (client) => {
+      const { parseRows, importRows } = require('../scripts/import-uae-control-list');
+      const rows = parseRows();
+      const { inserted, updated } = await importRows(client, rows);
+      uaeStatsCache = null; // invalidate stats cache after import
+      return { inserted, updated, total: rows.length };
+    });
+  }));
+
   return router;
 }
 

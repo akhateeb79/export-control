@@ -12,7 +12,7 @@ const XLSX_PATH = path.join(__dirname, '../setup/UAE Control List.xlsx');
 const SHEET_NAME = 'UAE Control List ';
 const BATCH_SIZE = 200;
 
-function parseRows(xlsxPath) {
+function parseRows(xlsxPath = XLSX_PATH) {
   const wb = XLSX.readFile(xlsxPath);
   const ws = wb.Sheets[SHEET_NAME];
   if (!ws) throw new Error(`Sheet "${SHEET_NAME}" not found in workbook`);
@@ -70,6 +70,8 @@ async function importRows(client, rows) {
   }
   return { inserted, updated };
 }
+
+module.exports = { parseRows, importRows };
 
 (async () => {
   const databaseUrl = process.env.DATABASE_URL;

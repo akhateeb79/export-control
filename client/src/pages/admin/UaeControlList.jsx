@@ -13,6 +13,8 @@ export default function UaeControlList() {
   const [goodType, setGoodType]     = useState('');
   const [loading, setLoading]       = useState(false);
   const [statsError, setStatsError] = useState(null);
+  const [importing, setImporting]   = useState(false);
+  const [importResult, setImportResult] = useState(null);
 
   const loadStats = useCallback(async () => {
     try {
@@ -41,6 +43,21 @@ export default function UaeControlList() {
 
   // Only fires when committedQuery, goodType, or page changes — not on every keystroke
   useEffect(() => { loadEntries(page, committedQuery, goodType); }, [loadEntries, page, committedQuery, goodType]);
+
+  async function handleImport() {
+    setImporting(true);
+    setImportResult(null);
+    try {
+      const data = await apiFetch('/api/v1/admin/uae-control-list/import', { method: 'POST' });
+      setImportResult({ ok: true, message: `Import complete — ${data.inserted} inserted, ${data.updated} updated (${data.total} total)` });
+      loadStats();
+      loadEntries(1, committedQuery, goodType);
+    } catch (err) {
+      setImportResult({ ok: false, message: err.message });
+    } finally {
+      setImporting(false);
+    }
+  }
 
   function handleSearch(e) {
     e.preventDefault();
@@ -87,13 +104,25 @@ export default function UaeControlList() {
         </div>
       )}
 
-      {stats?.last_imported_at && (
-        <p className="text-xs text-slate-500">
-          Last import: {new Date(stats.last_imported_at).toLocaleString()}
-          {' · '}
-          To refresh, run <code className="rounded bg-slate-800 px-1 py-0.5">npm run db:import-uae-list</code>
-        </p>
-      )}
+      <div className="flex items-center gap-4">
+        {stats?.last_imported_at && (
+          <p className="text-xs text-slate-500">
+            Last import: {new Date(stats.last_imported_at).toLocaleString()}
+          </p>
+        )}
+        <button
+          onClick={handleImport}
+          disabled={importing}
+          className="rounded border border-cyan-700 bg-cyan-900/30 px-3 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-800/40 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {importing ? 'Importing…' : 'Refresh Import'}
+        </button>
+        {importResult && (
+          <p className={`text-xs ${importResult.ok ? 'text-green-400' : 'text-red-400'}`}>
+            {importResult.message}
+          </p>
+        )}
+      </div>
 
       <form onSubmit={handleSearch} className="flex flex-wrap gap-3">
         <input
