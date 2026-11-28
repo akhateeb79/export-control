@@ -1,21 +1,22 @@
 import { useEffect, useState, useCallback } from 'react';
-import { apiFetch } from '../../utils/api';
+import { apiFetch } from '../../lib/api';
 
 const GOOD_TYPES = ['', 'Chemical', 'Strategic'];
 
 export default function UaeControlList() {
-  const [stats, setStats] = useState(null);
-  const [entries, setEntries] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [query, setQuery] = useState('');
-  const [goodType, setGoodType] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [stats, setStats]           = useState(null);
+  const [entries, setEntries]       = useState([]);
+  const [total, setTotal]           = useState(0);
+  const [page, setPage]             = useState(1);
+  const [inputValue, setInputValue] = useState('');      // what the user is typing
+  const [committedQuery, setCommittedQuery] = useState(''); // what was last searched
+  const [goodType, setGoodType]     = useState('');
+  const [loading, setLoading]       = useState(false);
   const [statsError, setStatsError] = useState(null);
 
   const loadStats = useCallback(async () => {
     try {
-      const data = await apiFetch('/admin/uae-control-list/stats');
+      const data = await apiFetch('/api/v1/admin/uae-control-list/stats');
       setStats(data);
     } catch (err) {
       setStatsError(err.message);
@@ -28,7 +29,7 @@ export default function UaeControlList() {
       const params = new URLSearchParams({ page: currentPage });
       if (q) params.set('q', q);
       if (type) params.set('type', type);
-      const data = await apiFetch(`/admin/uae-control-list/search?${params}`);
+      const data = await apiFetch(`/api/v1/admin/uae-control-list/search?${params}`);
       setEntries(data.entries || []);
       setTotal(data.total || 0);
     } finally {
@@ -37,12 +38,19 @@ export default function UaeControlList() {
   }, []);
 
   useEffect(() => { loadStats(); }, [loadStats]);
-  useEffect(() => { loadEntries(page, query, goodType); }, [loadEntries, page, query, goodType]);
+
+  // Only fires when committedQuery, goodType, or page changes — not on every keystroke
+  useEffect(() => { loadEntries(page, committedQuery, goodType); }, [loadEntries, page, committedQuery, goodType]);
 
   function handleSearch(e) {
     e.preventDefault();
     setPage(1);
-    loadEntries(1, query, goodType);
+    setCommittedQuery(inputValue);
+  }
+
+  function handleTypeChange(e) {
+    setGoodType(e.target.value);
+    setPage(1);
   }
 
   const totalPages = Math.ceil(total / 50);
@@ -65,11 +73,11 @@ export default function UaeControlList() {
       {stats && (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
           {[
-            { label: 'Total Entries', value: stats.total?.toLocaleString() },
-            { label: 'Controlled', value: stats.controlled?.toLocaleString() },
-            { label: 'Need Declaration', value: stats.needs_declaration?.toLocaleString() },
-            { label: 'Chemicals', value: stats.chemicals?.toLocaleString() },
-            { label: 'Strategic Goods', value: stats.strategic_goods?.toLocaleString() }
+            { label: 'Total Entries',    value: stats.stats?.total?.toLocaleString() },
+            { label: 'Controlled',       value: stats.stats?.controlled?.toLocaleString() },
+            { label: 'Need Declaration', value: stats.stats?.needs_declaration?.toLocaleString() },
+            { label: 'Chemicals',        value: stats.stats?.chemicals?.toLocaleString() },
+            { label: 'Strategic Goods',  value: stats.stats?.strategic_goods?.toLocaleString() },
           ].map(({ label, value }) => (
             <div key={label} className="rounded border border-slate-700 bg-slate-800/50 px-4 py-3">
               <p className="text-xs text-slate-400">{label}</p>
@@ -90,19 +98,19 @@ export default function UaeControlList() {
       <form onSubmit={handleSearch} className="flex flex-wrap gap-3">
         <input
           type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
           placeholder="Search by name, CAS number, or HS code…"
           className="flex-1 min-w-48 rounded border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
         />
         <select
           value={goodType}
-          onChange={(e) => { setGoodType(e.target.value); setPage(1); }}
+          onChange={handleTypeChange}
           className="rounded border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
         >
           {GOOD_TYPES.map((t) => <option key={t} value={t}>{t || 'All types'}</option>)}
         </select>
-        <button type="submit" className="button-primary text-sm">Search</button>
+        <button type="submit" className="cd-btn cd-btn-primary">Search</button>
       </form>
 
       <div className="overflow-x-auto rounded border border-slate-700">
@@ -116,10 +124,18 @@ export default function UaeControlList() {
           </thead>
           <tbody className="divide-y divide-slate-800">
             {loading ? (
-              <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">Loading…</td></tr>
+              [...Array(10)].map((_, i) => (
+                <tr key={i} className="animate-pulse">
+                  {[...Array(8)].map((__, j) => (
+                    <td key={j} className="px-3 py-2">
+                      <div className="h-3 rounded bg-slate-700/60" style={{ width: j === 2 ? '80%' : j === 3 ? '60%' : '40%' }} />
+                    </td>
+                  ))}
+                </tr>
+              ))
             ) : entries.length === 0 ? (
               <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">
-                {total === 0 && !query ? 'No entries loaded. Run npm run db:import-uae-list to import.' : 'No matching entries.'}
+                {total === 0 && !committedQuery ? 'No entries loaded. Run npm run db:import-uae-list to import.' : 'No matching entries.'}
               </td></tr>
             ) : entries.map((entry) => (
               <tr key={entry.id} className="hover:bg-slate-800/40">
@@ -149,8 +165,20 @@ export default function UaeControlList() {
         <div className="flex items-center justify-between text-sm text-slate-400">
           <span>{total.toLocaleString()} entries · page {page} of {totalPages}</span>
           <div className="flex gap-2">
-            <button disabled={page === 1} onClick={() => setPage((p) => p - 1)} className="rounded border border-slate-600 px-3 py-1 disabled:opacity-40">Previous</button>
-            <button disabled={page === totalPages} onClick={() => setPage((p) => p + 1)} className="rounded border border-slate-600 px-3 py-1 disabled:opacity-40">Next</button>
+            <button
+              disabled={page === 1}
+              onClick={() => setPage((p) => p - 1)}
+              className="rounded border border-slate-600 px-3 py-1 disabled:opacity-40 hover:bg-slate-700"
+            >
+              Previous
+            </button>
+            <button
+              disabled={page === totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="rounded border border-slate-600 px-3 py-1 disabled:opacity-40 hover:bg-slate-700"
+            >
+              Next
+            </button>
           </div>
         </div>
       )}
