@@ -37,43 +37,46 @@ async function runMigration(client, sqlPath) {
 }
 
 async function importRows(client, rows) {
-  let inserted = 0;
-  let updated = 0;
-  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-    const batch = rows.slice(i, i + BATCH_SIZE);
-    for (const row of batch) {
-      const result = await client.query(
-        `INSERT INTO uae_control_list_entries
-           (seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
+  // Single bulk upsert via unnest — one round-trip regardless of row count
+  const result = await client.query(
+    `INSERT INTO uae_control_list_entries
+       (seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
+        controlled_good, needs_declaration, under_list_of)
+     SELECT * FROM unnest(
+       $1::int[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+       $7::bool[], $8::bool[], $9::text[]
+     ) AS t(seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
             controlled_good, needs_declaration, under_list_of)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (seq_no) DO UPDATE SET
-           good_type        = EXCLUDED.good_type,
-           cas_number       = EXCLUDED.cas_number,
-           hs_code          = EXCLUDED.hs_code,
-           scientific_name  = EXCLUDED.scientific_name,
-           product_name     = EXCLUDED.product_name,
-           controlled_good  = EXCLUDED.controlled_good,
-           needs_declaration= EXCLUDED.needs_declaration,
-           under_list_of    = EXCLUDED.under_list_of,
-           imported_at      = now()
-         RETURNING (xmax = 0) AS is_insert`,
-        [
-          row.seq_no, row.good_type, row.cas_number, row.hs_code,
-          row.scientific_name, row.product_name,
-          row.controlled_good, row.needs_declaration, row.under_list_of
-        ]
-      );
-      if (result.rows[0].is_insert) inserted++; else updated++;
-    }
-    process.stdout.write(`  ${Math.min(i + BATCH_SIZE, rows.length)}/${rows.length} rows processed\r`);
-  }
-  return { inserted, updated };
+     ON CONFLICT (seq_no) DO UPDATE SET
+       good_type        = EXCLUDED.good_type,
+       cas_number       = EXCLUDED.cas_number,
+       hs_code          = EXCLUDED.hs_code,
+       scientific_name  = EXCLUDED.scientific_name,
+       product_name     = EXCLUDED.product_name,
+       controlled_good  = EXCLUDED.controlled_good,
+       needs_declaration= EXCLUDED.needs_declaration,
+       under_list_of    = EXCLUDED.under_list_of,
+       imported_at      = now()
+     RETURNING (xmax = 0) AS is_insert`,
+    [
+      rows.map((r) => r.seq_no),
+      rows.map((r) => r.good_type),
+      rows.map((r) => r.cas_number),
+      rows.map((r) => r.hs_code),
+      rows.map((r) => r.scientific_name),
+      rows.map((r) => r.product_name),
+      rows.map((r) => r.controlled_good),
+      rows.map((r) => r.needs_declaration),
+      rows.map((r) => r.under_list_of),
+    ]
+  );
+  const inserted = result.rows.filter((r) => r.is_insert).length;
+  return { inserted, updated: result.rows.length - inserted };
 }
 
 module.exports = { parseRows, importRows };
 
-(async () => {
+if (require.main === module) (async () => {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) { process.stderr.write('DATABASE_URL is not set\n'); process.exit(1); }
 
