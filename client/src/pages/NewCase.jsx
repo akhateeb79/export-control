@@ -586,6 +586,36 @@ export default function NewCase() {
   return (
     <div className="intake-page">
       <StepIndicator step={step} />
+      {step === 1 && uploadState.busy && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 200,
+          background: 'rgba(7,11,23,0.88)', backdropFilter: 'blur(6px)',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+          gap: 24,
+        }}>
+          <div style={{
+            width: 64, height: 64, borderRadius: '50%',
+            border: '3px solid var(--cd-border-default)',
+            borderTopColor: 'var(--cd-accent-primary)',
+            animation: 'spin 0.9s linear infinite',
+          }} />
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--cd-text-primary)', marginBottom: 6 }}>
+              {uploadState.phase || 'Processing document…'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--cd-text-muted)' }}>
+              AI extraction in progress — please wait
+            </div>
+          </div>
+          <div style={{ width: 280, height: 3, background: 'var(--cd-border-default)', borderRadius: 2, overflow: 'hidden' }}>
+            <div style={{
+              height: '100%', background: 'var(--cd-accent-primary)', borderRadius: 2,
+              animation: 'progress-indeterminate 1.5s ease-in-out infinite',
+            }} />
+          </div>
+        </div>
+      )}
+
       {step === 1 && (
         <section className="intake-upload-screen">
           <div className="intake-heading">
