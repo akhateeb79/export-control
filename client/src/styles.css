@@ -557,8 +557,10 @@ tbody tr:last-child td { border-bottom: none; }
   .sidebar.open { transform: translateX(0); }
   .main-content { margin-left: 0 !important; margin-right: 0 !important; }
   .page-content { padding: 16px; }
-  .intake-review-layout { flex-direction: column; }
-  .intake-review-aside { width: 100%; }
+  .intake-review-layout { grid-template-columns: 1fr; }
+  .intake-review-layout > div:first-child { grid-column: 1; }
+  .intake-review-main { grid-column: 1; grid-row: 2; }
+  .intake-document-panel { grid-column: 1; grid-row: 3; position: static; max-height: none; border-left: none; border-top: 1px solid var(--cd-border-subtle); }
 }
 
 /* ── Admin dashboard — map to shared vars ── */
@@ -1632,17 +1634,26 @@ body { font-family: var(--cd-font-sans); }
 .intake-step.done   .intake-step-num { background: var(--cd-status-approved-bg); color: var(--cd-status-approved-text); border-color: var(--cd-status-approved-border); }
 .intake-step-sep { width: 28px; height: 1px; background: var(--cd-border-subtle); margin: 0 4px; flex-shrink: 0; }
 
-/* Two-column layout */
+/* Two-column layout — grid so the full-width sub-header (gridColumn 1/-1) works */
 .intake-review-layout {
-  display: flex; gap: 0; flex: 1; min-height: 0;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
+  align-items: start;
+}
+.intake-review-layout > div:first-child {
+  grid-column: 1 / -1;
 }
 .intake-review-main {
-  flex: 1; min-width: 0; padding: 24px;
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0; padding: 24px;
   overflow-y: auto;
 }
 .intake-document-panel {
-  width: 320px; flex-shrink: 0;
+  grid-column: 2;
+  grid-row: 2;
   background: var(--cd-bg-surface);
   border-left: 1px solid var(--cd-border-subtle);
   padding: 20px;
