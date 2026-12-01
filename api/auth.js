@@ -1,19 +1,20 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const argon2 = require('argon2');
+const bcrypt = require('bcrypt');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { writeAudit } = require('./audit');
+const { clearAuthCookies, parseCookies, REFRESH_COOKIE, setAuthCookies } = require('./cookies');
 const { ApiError, asyncHandler } = require('./errors');
-const { beginTenantTransaction, uuidV7 } = require('./db');
+const { beginPlatformTransaction, beginTenantTransaction, uuidV7 } = require('./db');
 
 function refreshHash(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function requiresMfa(role) {
-  return ['COMPLIANCE_OFFICER', 'CLIENT_ADMIN', 'SUPER_ADMIN'].includes(role);
+function requiresMfa(role, mfaEnabled = true) {
+  return mfaEnabled && ['COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'COMPLIANCE_VIEWER', 'CLIENT_ADMIN', 'SUPER_ADMIN'].includes(role);
 }
 
 function base32Decode(value) {
@@ -72,8 +73,11 @@ function issueAccessToken(config, user, planId) {
   return jwt.sign({
     tenant_id: user.tenant_id,
     user_id: user.id,
+    email: user.email,
+    display_name: user.display_name || user.email,
     role: user.role,
-    plan_id: planId
+    plan_id: planId,
+    retention_acknowledged: user.retention_acknowledged ?? null
   }, config.jwtSecret, { algorithm: 'HS256', expiresIn: config.accessTokenTtl });
 }
 
@@ -94,7 +98,23 @@ async function issueTokens(client, config, user, planId) {
      VALUES ($1, $2, $3, $4, to_timestamp($5))`,
     [sessionId, user.tenant_id, user.id, refreshHash(refreshToken), decoded.exp]
   );
-  return { access_token: accessToken, refresh_token: refreshToken, expires_in: 900 };
+  return {
+    accessToken,
+    refreshToken,
+    expiresIn: 900,
+    user: {
+      tenant_id: user.tenant_id,
+      user_id: user.id,
+      email: user.email,
+      display_name: user.display_name || user.full_name || user.email,
+      full_name: user.full_name || user.display_name || user.email,
+      job_title: user.job_title || null,
+      notification_preferences: user.notification_preferences || {},
+      role: user.role,
+       plan_id: planId,
+       retention_acknowledged: user.retention_acknowledged ?? null
+    }
+  };
 }
 
 async function loadCredential(pool, email) {
@@ -114,22 +134,35 @@ function authRouter({ pool, config, baseMiddleware }) {
     const { email, password } = request.body || {};
     if (!email || !password) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['email', 'password'] });
     const credential = await loadCredential(pool, email);
-    if (!credential || !(await argon2.verify(credential.password_hash, password, { type: argon2.argon2id }))) {
+    if (!credential || !(await bcrypt.compare(password, credential.password_hash))) {
       throw new ApiError(401, 'AUTHENTICATION_FAILED');
     }
 
     const client = await pool.connect();
     try {
-      await beginTenantTransaction(client, credential.tenant_id);
+      if (credential.tenant_id == null) {
+        await beginPlatformTransaction(client);
+      } else {
+        await beginTenantTransaction(client, credential.tenant_id);
+      }
       const userResult = await client.query(
-        `SELECT id, tenant_id, email, role FROM users WHERE id = $1`,
+         `SELECT u.id, u.tenant_id, u.email, u.full_name, u.job_title, u.notification_preferences,
+                 COALESCE(NULLIF(u.full_name, ''), NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS display_name,
+                  u.role, c.mfa_enabled,
+                  COALESCE(t.retention_acknowledged, FALSE) AS retention_acknowledged
+           FROM users u
+           JOIN auth_credentials c ON c.user_id = u.id
+            LEFT JOIN tenants t ON t.id = u.tenant_id
+          WHERE u.id = $1`,
         [credential.user_id]
       );
       const user = userResult.rows[0];
       if (!user) throw new ApiError(401, 'AUTHENTICATION_FAILED');
-      const subscription = await activeSubscription(client, user.tenant_id);
+      const subscription = user.role === 'SUPER_ADMIN' && user.tenant_id == null
+        ? { plan_code: 'PLATFORM' }
+        : await activeSubscription(client, user.tenant_id);
 
-      if (requiresMfa(user.role)) {
+      if (requiresMfa(user.role, user.mfa_enabled)) {
         const mfaToken = jwt.sign({
           tenant_id: user.tenant_id,
           user_id: user.id,
@@ -146,12 +179,25 @@ function authRouter({ pool, config, baseMiddleware }) {
       }
 
       const tokens = await issueTokens(client, config, user, subscription.plan_code);
+      const sessionId = jwt.decode(tokens.refreshToken).session_id;
+      await client.query(
+        `UPDATE refresh_sessions
+            SET last_active_at = now(), ip_address = $2, user_agent = $3
+          WHERE id = $1`,
+        [sessionId, request.ip || null, request.get('user-agent') || null]
+      );
       await writeAudit(client, {
         tenantId: user.tenant_id, eventType: 'AUTH_LOGIN',
         actorType: 'USER', actorId: user.id, afterState: { request_id: response.locals.requestId }
       });
       await client.query('COMMIT');
-      return response.status(200).json({ ...tokens, mfa_required: false, request_id: response.locals.requestId });
+      setAuthCookies(response, tokens);
+      return response.status(200).json({
+        user: tokens.user,
+        expires_in: tokens.expiresIn,
+        mfa_required: false,
+        request_id: response.locals.requestId
+      });
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -172,10 +218,18 @@ function authRouter({ pool, config, baseMiddleware }) {
 
     const client = await pool.connect();
     try {
-      await beginTenantTransaction(client, challenge.tenant_id);
+      if (challenge.tenant_id == null) {
+        await beginPlatformTransaction(client);
+      } else {
+        await beginTenantTransaction(client, challenge.tenant_id);
+      }
       const result = await client.query(
-        `SELECT u.id, u.tenant_id, u.role, c.mfa_secret, c.mfa_enabled
+        `SELECT u.id, u.tenant_id, u.email,
+               COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS display_name,
+                u.role, c.mfa_secret, c.mfa_enabled,
+                COALESCE(t.retention_acknowledged, FALSE) AS retention_acknowledged
            FROM users u JOIN auth_credentials c ON c.user_id = u.id
+            LEFT JOIN tenants t ON t.id = u.tenant_id
           WHERE u.id = $1`,
         [challenge.user_id]
       );
@@ -183,14 +237,21 @@ function authRouter({ pool, config, baseMiddleware }) {
       if (!user || !user.mfa_enabled || !user.mfa_secret || !validTotp(user.mfa_secret, code)) {
         throw new ApiError(401, 'MFA_INVALID');
       }
-      const subscription = await activeSubscription(client, user.tenant_id);
+      const subscription = user.role === 'SUPER_ADMIN' && user.tenant_id == null
+        ? { plan_code: 'PLATFORM' }
+        : await activeSubscription(client, user.tenant_id);
       const tokens = await issueTokens(client, config, user, subscription.plan_code);
       await writeAudit(client, {
         tenantId: user.tenant_id, eventType: 'AUTH_MFA_VERIFIED',
         actorType: 'USER', actorId: user.id, afterState: { request_id: response.locals.requestId }
       });
       await client.query('COMMIT');
-      return response.status(200).json({ ...tokens, request_id: response.locals.requestId });
+      setAuthCookies(response, tokens);
+      return response.status(200).json({
+        user: tokens.user,
+        expires_in: tokens.expiresIn,
+        request_id: response.locals.requestId
+      });
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -199,8 +260,29 @@ function authRouter({ pool, config, baseMiddleware }) {
     }
   }));
 
+  router.get('/session', baseMiddleware.authenticate, asyncHandler(async (request, response) => {
+    const retention = request.auth.tenant_id == null
+      ? null
+      : await pool.query(`SELECT retention_acknowledged FROM tenants WHERE id = $1`, [request.auth.tenant_id]);
+    response.status(200).json({
+      user: {
+        tenant_id: request.auth.tenant_id,
+        user_id: request.auth.user_id,
+        email: request.auth.email,
+        display_name: request.auth.display_name || request.auth.email,
+        role: request.auth.role,
+         plan_id: request.auth.plan_id,
+         retention_acknowledged: retention?.rows[0]?.retention_acknowledged
+           ?? request.auth.retention_acknowledged
+           ?? null
+      },
+      request_id: response.locals.requestId
+    });
+  }));
+
   router.post('/refresh', asyncHandler(async (request, response) => {
-    const { refresh_token: refreshToken } = request.body || {};
+    const refreshToken = parseCookies(request.headers.cookie)[REFRESH_COOKIE];
+    if (!refreshToken) throw new ApiError(401, 'AUTHENTICATION_FAILED');
     let decoded;
     try {
       decoded = jwt.verify(refreshToken, config.refreshSecret, { algorithms: ['HS256'] });
@@ -211,7 +293,11 @@ function authRouter({ pool, config, baseMiddleware }) {
 
     const client = await pool.connect();
     try {
-      await beginTenantTransaction(client, decoded.tenant_id);
+      if (decoded.tenant_id == null) {
+        await beginPlatformTransaction(client);
+      } else {
+        await beginTenantTransaction(client, decoded.tenant_id);
+      }
       const session = await client.query(
         `SELECT id FROM refresh_sessions
           WHERE id = $1 AND user_id = $2 AND token_hash = $3
@@ -220,25 +306,101 @@ function authRouter({ pool, config, baseMiddleware }) {
         [decoded.session_id, decoded.user_id, refreshHash(refreshToken)]
       );
       if (!session.rows[0]) throw new ApiError(401, 'AUTHENTICATION_FAILED');
-      const userResult = await client.query(`SELECT id, tenant_id, role FROM users WHERE id = $1`, [decoded.user_id]);
+      const userResult = await client.query(
+        `SELECT users.id, users.tenant_id, users.email, users.full_name, users.job_title, users.notification_preferences,
+                COALESCE(NULLIF(users.full_name, ''), NULLIF(to_jsonb(users)->>'display_name', ''), users.email) AS display_name,
+                users.role,
+                COALESCE(t.retention_acknowledged, FALSE) AS retention_acknowledged
+           FROM users
+           LEFT JOIN tenants t ON t.id = users.tenant_id
+          WHERE users.id = $1`,
+        [decoded.user_id]
+      );
       const user = userResult.rows[0];
       if (!user) throw new ApiError(401, 'AUTHENTICATION_FAILED');
-      const subscription = await activeSubscription(client, user.tenant_id);
+      const subscription = user.role === 'SUPER_ADMIN' && user.tenant_id == null
+        ? { plan_code: 'PLATFORM' }
+        : await activeSubscription(client, user.tenant_id);
       const tokens = await issueTokens(client, config, user, subscription.plan_code);
-      const newSession = jwt.decode(tokens.refresh_token).session_id;
+      const newSession = jwt.decode(tokens.refreshToken).session_id;
+      await client.query(
+        `UPDATE refresh_sessions
+            SET last_active_at = now(), ip_address = $2, user_agent = $3
+          WHERE id = $1`,
+        [newSession, request.ip || null, request.get('user-agent') || null]
+      );
       await client.query(`UPDATE refresh_sessions SET revoked_at = now(), replaced_by = $2 WHERE id = $1`, [decoded.session_id, newSession]);
       await writeAudit(client, {
         tenantId: user.tenant_id, eventType: 'AUTH_REFRESHED',
         actorType: 'USER', actorId: user.id, afterState: { request_id: response.locals.requestId }
       });
       await client.query('COMMIT');
-      return response.status(200).json({ ...tokens, request_id: response.locals.requestId });
+      setAuthCookies(response, tokens);
+      return response.status(200).json({
+        user: tokens.user,
+        expires_in: tokens.expiresIn,
+        request_id: response.locals.requestId
+      });
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     } finally {
       client.release();
     }
+  }));
+
+  router.post('/logout', asyncHandler(async (request, response) => {
+    const refreshToken = parseCookies(request.headers.cookie)[REFRESH_COOKIE];
+    let client;
+    try {
+      if (refreshToken) {
+        let decoded;
+        try {
+          decoded = jwt.verify(refreshToken, config.refreshSecret, { algorithms: ['HS256'] });
+        } catch {
+          decoded = null;
+        }
+        if (decoded?.type === 'refresh' && decoded.session_id) {
+          client = await pool.connect();
+          if (decoded.tenant_id == null) {
+            await beginPlatformTransaction(client);
+          } else {
+            await beginTenantTransaction(client, decoded.tenant_id);
+          }
+          const revoked = await client.query(
+            `UPDATE refresh_sessions
+                SET revoked_at = now()
+              WHERE id = $1 AND user_id = $2 AND token_hash = $3
+                AND revoked_at IS NULL
+            RETURNING user_id, tenant_id`,
+            [decoded.session_id, decoded.user_id, refreshHash(refreshToken)]
+          );
+          if (revoked.rows[0]) {
+            await writeAudit(client, {
+              tenantId: revoked.rows[0].tenant_id,
+              eventType: 'AUTH_LOGOUT',
+              actorType: 'USER',
+              actorId: revoked.rows[0].user_id,
+              afterState: { request_id: response.locals.requestId }
+            });
+          }
+          await client.query('COMMIT');
+        }
+      }
+    } catch (error) {
+      if (client) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // The transaction may already have completed.
+        }
+      }
+      throw error;
+    } finally {
+      if (client) client.release();
+      clearAuthCookies(response);
+    }
+    return response.status(200).json({ signed_out: true, request_id: response.locals.requestId });
   }));
 
   return router;

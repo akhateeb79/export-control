@@ -3,8 +3,9 @@
 const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const { writeAudit } = require('./audit');
+const { ACCESS_COOKIE, parseCookies } = require('./cookies');
 const { ApiError, asyncHandler } = require('./errors');
-const { beginTenantTransaction } = require('./db');
+const { beginPlatformTransaction, beginTenantTransaction } = require('./db');
 
 function createRateLimiter(config) {
   const buckets = new Map();
@@ -24,7 +25,8 @@ function createRateLimiter(config) {
       consume(`ip:${request.ip}`);
       const authorization = request.get('authorization');
       const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : null;
-      const tenantId = token ? jwt.decode(token)?.tenant_id : null;
+      const cookieToken = parseCookies(request.headers.cookie)[ACCESS_COOKIE];
+      const tenantId = jwt.decode(token || cookieToken)?.tenant_id;
       if (tenantId) consume(`tenant:${tenantId}`);
       next();
     } catch (error) {
@@ -44,20 +46,43 @@ function createProtectedMiddleware({ pool, config }) {
 
   const authenticate = asyncHandler(async (request, response, next) => {
     const authorization = request.get('authorization');
-    if (!authorization?.startsWith('Bearer ')) throw new ApiError(401, 'AUTHENTICATION_FAILED');
+    const bearer = authorization?.startsWith('Bearer ') ? authorization.slice(7) : null;
+    const cookieToken = parseCookies(request.headers.cookie)[ACCESS_COOKIE];
+    const accessToken = bearer || cookieToken;
+    if (!accessToken) throw new ApiError(401, 'AUTHENTICATION_FAILED');
     try {
-      const claims = jwt.verify(authorization.slice(7), config.jwtSecret, { algorithms: ['HS256'] });
-      if (!claims.tenant_id || !claims.user_id || !claims.role || !claims.plan_id) {
+      const claims = jwt.verify(accessToken, config.jwtSecret, { algorithms: ['HS256'] });
+      if ((!claims.tenant_id && claims.role !== 'SUPER_ADMIN') || !claims.user_id || !claims.role || !claims.plan_id) {
         throw new Error('Missing required claims');
       }
+      const valid = await pool.query(
+        `SELECT validate_access_token($1, $2, $3) AS valid`,
+        [claims.user_id, claims.tenant_id, claims.iat]
+      );
+      if (!valid.rows[0]?.valid) throw new Error('Access token revoked');
       request.auth = claims;
     } catch {
-      throw new ApiError(401, 'AUTHENTICATION_FAILED');
+      if (!bearer || accessToken !== bearer) throw new ApiError(401, 'AUTHENTICATION_FAILED');
+      const keyHash = crypto.createHash('sha256').update(bearer).digest('hex');
+      const keyResult = await pool.query(`SELECT * FROM lookup_api_client_key($1)`, [keyHash]);
+      const apiClient = keyResult.rows[0];
+      if (!apiClient) throw new ApiError(401, 'AUTHENTICATION_FAILED');
+      request.auth = {
+        tenant_id: apiClient.tenant_id,
+        user_id: apiClient.user_id,
+        role: apiClient.role,
+        plan_id: apiClient.plan_code,
+        api_key_id: apiClient.key_id,
+        type: 'api_key'
+      };
     }
     next();
   });
 
   const resolveTenant = asyncHandler(async (request, response, next) => {
+    if (request.auth.role === 'SUPER_ADMIN' && request.auth.tenant_id == null) {
+      return next();
+    }
     const tenant = await pool.query(
       `SELECT id, status FROM tenants WHERE id = $1`,
       [request.auth.tenant_id]
@@ -71,7 +96,30 @@ function createProtectedMiddleware({ pool, config }) {
   const openTransaction = asyncHandler(async (request, response, next) => {
     const client = await pool.connect();
     try {
-      await beginTenantTransaction(client, request.auth.tenant_id);
+      if (request.auth.role === 'SUPER_ADMIN' && request.auth.tenant_id == null) {
+        await beginPlatformTransaction(client);
+      } else {
+        await beginTenantTransaction(client, request.auth.tenant_id);
+      }
+      if (request.auth.api_key_id) {
+        await client.query(
+          `UPDATE api_client_keys SET last_used_at = now()
+            WHERE id = $1 AND tenant_id = $2`,
+          [request.auth.api_key_id, request.auth.tenant_id]
+        );
+      }
+      response.locals.dbClient = client;
+      next();
+    } catch (error) {
+      client.release();
+      throw error;
+    }
+  });
+
+  const openPlatformTransaction = asyncHandler(async (request, response, next) => {
+    const client = await pool.connect();
+    try {
+      await beginPlatformTransaction(client);
       response.locals.dbClient = client;
       next();
     } catch (error) {
@@ -116,23 +164,38 @@ function createProtectedMiddleware({ pool, config }) {
     };
   }
 
+  function requirePlatformAdmin(request, response, next) {
+    if (request.auth.role !== 'SUPER_ADMIN' || request.auth.tenant_id != null) {
+      return next(new ApiError(403, 'PERMISSION_DENIED'));
+    }
+    next();
+  }
+
   const finalize = asyncHandler(async (request, response, next) => {
     const client = response.locals.dbClient;
     if (!client) throw new Error('Missing transaction client');
-    if (!response.locals.result || !response.locals.auditEvent) {
+    if (!response.locals.result || (!response.locals.auditEvent && !response.locals.auditEvents?.length)) {
       throw new Error('Handler did not provide a response and audit event');
     }
-    await writeAudit(client, {
-      tenantId: request.auth.tenant_id,
-      actorType: 'USER',
-      actorId: request.auth.user_id,
-      ...response.locals.auditEvent
-    });
+    const auditEvents = response.locals.auditEvents || [response.locals.auditEvent];
+    for (const auditEvent of auditEvents) {
+      await writeAudit(client, {
+        tenantId: request.auth.tenant_id,
+        actorType: 'USER',
+        actorId: request.auth.user_id,
+        ...auditEvent
+      });
+    }
     await client.query('COMMIT');
     client.release();
     response.locals.dbClient = null;
     const result = response.locals.result;
     response.status(result.status).json({ ...result.body, request_id: response.locals.requestId });
+    if (response.locals.afterCommit) {
+      Promise.resolve(response.locals.afterCommit()).catch((error) => {
+        console.error(`Post-commit operation failed: ${error.message}`);
+      });
+    }
   });
 
   return {
@@ -141,7 +204,9 @@ function createProtectedMiddleware({ pool, config }) {
     authenticate,
     resolveTenant,
     openTransaction,
+    openPlatformTransaction,
     entitlement,
+    requirePlatformAdmin,
     requireRoles,
     finalize
   };

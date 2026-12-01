@@ -2,6 +2,24 @@
 
 :root {
   /* ══ Gemini --cd-* Design Token System ══ */
+
+  /* shadcn/ui-compatible aliases pointing to --cd-* tokens */
+  --background: #0A0E17;
+  --foreground: #F8FAFC;
+  --card: #111726;
+  --card-foreground: #F8FAFC;
+  --border: #26334D;
+  --input: #182033;
+  --ring: #3B82F6;
+  --primary: #3B82F6;
+  --primary-foreground: #fff;
+  --muted: #182033;
+  --muted-foreground: #64748B;
+  --accent: #182033;
+  --accent-foreground: #F8FAFC;
+  --destructive: #F87171;
+  --destructive-foreground: #fff;
+  --radius: 8px;
   --cd-bg-page: #0A0E17;
   --cd-bg-surface: #111726;
   --cd-bg-surface-raised: #182033;

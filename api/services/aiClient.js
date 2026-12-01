@@ -106,8 +106,10 @@ async function callGroq({ apiKey, model, systemPrompt, userPrompt, maxTokens, sk
         { role: 'user', content: userPrompt }
       ]
     };
-    // Skip reasoning_effort for DOCUMENT agents (need clean JSON) and for non-gpt-oss models
-    if (model.includes('gpt-oss') && !skipReasoning) request.reasoning_effort = 'low';
+    // gpt-oss models are reasoning models: force LOW reasoning so chain-of-thought
+    // doesn't consume the output budget before the JSON is emitted. This matters
+    // most for DOCUMENT/structured-output agents.
+    if (model.includes('gpt-oss')) request.reasoning_effort = 'low';
     const completion = await client.chat.completions.create(request);
     const message = completion.choices?.[0]?.message || {};
     // Use || not ?? so that empty string "" falls back to reasoning_content (reasoning models)
@@ -159,26 +161,56 @@ async function callGemini({ apiKey, systemPrompt, userPrompt, maxTokens, timeout
 
 // ── Groq with model fallback ──────────────────────────────────────────────────
 
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+// Groq free tier enforces a per-minute TPM budget. Large prompts can momentarily
+// exceed it even when the request fits the model's context. Rather than cascading
+// to a smaller model (which can't handle the input) or a dead provider, wait for
+// the per-minute window to roll over and retry the SAME capable model.
+function isGroqRateLimited(error) {
+  const msg = String(error.message || '').toLowerCase();
+  return error.status === 429 || error.status === 413
+    || msg.includes('tokens per minute') || msg.includes('tpm')
+    || msg.includes('rate limit') || msg.includes('rate_limit');
+}
+
 async function callGroqWithFallback({ apiKey, systemPrompt, userPrompt, maxTokens, agentType }) {
   // DOCUMENT agent gets a dedicated high-context model without reasoning mode (needs clean JSON)
   const primaryModel = agentType === 'DOCUMENT' ? GROQ_DOCUMENT_MODEL : GROQ_MODEL;
   const skipReasoning = agentType === 'DOCUMENT';
-  try {
-    console.log(`Provider: Groq | Model: ${primaryModel} | Agent: ${agentType || 'unknown'}`);
-    return await callGroq({ apiKey, model: primaryModel, systemPrompt, userPrompt, maxTokens, skipReasoning });
-  } catch (error) {
-    const needsFallback = isGroqModelUnavailable(error) || isGroqQuotaError(error);
-    if (needsFallback) {
-      // For DOCUMENT: fall back to gpt-oss-20b (smaller, different TPM pool); for others: use configured fallback
-      const fallback = agentType === 'DOCUMENT' ? GROQ_FALLBACK_MODEL : GROQ_FALLBACK_MODEL;
-      if (fallback === primaryModel) throw error; // no different model to try
-      const reason = isGroqQuotaError(error) ? 'quota/TPM limit' : 'model unavailable';
-      console.warn(`Falling back from Groq(${primaryModel}) to Groq(${fallback}): ${reason}`);
-      console.log(`Provider: Groq | Model: ${fallback} | Agent: ${agentType || 'unknown'}`);
-      return callGroq({ apiKey, model: fallback, systemPrompt, userPrompt, maxTokens, skipReasoning });
+  const maxRetries = Number(process.env.GROQ_RATE_RETRIES || 4);
+  const backoffMs = Number(process.env.GROQ_RATE_BACKOFF_MS || 22000);
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      console.log(`Provider: Groq | Model: ${primaryModel} | Agent: ${agentType || 'unknown'}${attempt ? ` (retry ${attempt})` : ''}`);
+      return await callGroq({ apiKey, model: primaryModel, systemPrompt, userPrompt, maxTokens, skipReasoning });
+    } catch (error) {
+      // Per-minute rate limit: wait for the window to reset and retry the same model.
+      if (isGroqRateLimited(error) && attempt < maxRetries) {
+        console.warn(`Groq(${primaryModel}) rate-limited; waiting ${backoffMs}ms then retrying (attempt ${attempt + 1}/${maxRetries})`);
+        await sleep(backoffMs);
+        continue;
+      }
+      // Retries exhausted (daily cap) or model unavailable: try the smaller
+      // fallback model once — it has a separate budget and the inputs are trimmed.
+      if ((isGroqRateLimited(error) || isGroqModelUnavailable(error)) && GROQ_FALLBACK_MODEL !== primaryModel) {
+        console.warn(`Falling back from Groq(${primaryModel}) to Groq(${GROQ_FALLBACK_MODEL}): ${isGroqModelUnavailable(error) ? 'model unavailable' : 'primary budget exhausted'}`);
+        try {
+          return await callGroq({ apiKey, model: GROQ_FALLBACK_MODEL, systemPrompt, userPrompt, maxTokens, skipReasoning });
+        } catch (fallbackError) {
+          // If the smaller model is also rate-limited, wait once and retry it.
+          if (isGroqRateLimited(fallbackError)) {
+            await sleep(backoffMs);
+            return callGroq({ apiKey, model: GROQ_FALLBACK_MODEL, systemPrompt, userPrompt, maxTokens, skipReasoning });
+          }
+          throw fallbackError;
+        }
+      }
+      throw error;
     }
-    throw error;
   }
+  throw providerError('MODEL_PROVIDER_FAILED', 'Groq rate limit persisted after retries');
 }
 
 // ── main entry point ──────────────────────────────────────────────────────────
@@ -246,4 +278,36 @@ async function callAIAgent({
   }
 }
 
-module.exports = { callAIAgent };
+// Robustly extract a JSON value from model text that may include reasoning
+// preamble, markdown code fences, or trailing commentary (common with
+// reasoning models like gpt-oss / qwen).
+function extractJson(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  let text = String(raw ?? '').trim();
+  // Strip markdown code fences
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) text = fence[1].trim();
+  // Fast path
+  try { return JSON.parse(text); } catch { /* fall through */ }
+  // Find the first balanced JSON object or array
+  const start = text.search(/[{[]/);
+  if (start === -1) throw new Error('No JSON found in model output');
+  const open = text[start];
+  const close = open === '{' ? '}' : ']';
+  let depth = 0, inString = false, escape = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (escape) { escape = false; continue; }
+    if (ch === '\\') { escape = true; continue; }
+    if (ch === '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) return JSON.parse(text.slice(start, i + 1));
+    }
+  }
+  throw new Error('No balanced JSON found in model output');
+}
+
+module.exports = { callAIAgent, extractJson };

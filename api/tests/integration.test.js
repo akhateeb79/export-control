@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const test = require('node:test');
-const argon2 = require('argon2');
+const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { writeAudit } = require('../audit');
 const { createPool } = require('../db');
@@ -37,11 +37,42 @@ async function startServer(server) {
 }
 
 async function request(baseUrl, path, options = {}) {
+  const { cookies, ...fetchOptions } = options;
+  const headers = { 'content-type': 'application/json', ...(fetchOptions.headers || {}) };
+  if (cookies) headers.cookie = cookies;
   const response = await fetch(`${baseUrl}${path}`, {
-    ...options,
-    headers: { 'content-type': 'application/json', ...(options.headers || {}) }
+    ...fetchOptions,
+    headers
   });
-  return { status: response.status, body: await response.json() };
+  const setCookies = response.headers.getSetCookie?.()
+    || (response.headers.get('set-cookie') ? [response.headers.get('set-cookie')] : []);
+  const body = response.status === 204 ? null : await response.json();
+  const cookieJar = new Map(
+    String(cookies || '').split(';').map((entry) => entry.trim().split('=').slice(0, 2))
+      .filter(([name, value]) => name && value)
+  );
+  for (const setCookie of setCookies) {
+    const [name, value] = setCookie.split(';', 1)[0].split('=');
+    if (name) {
+      if (setCookie.includes('Max-Age=0')) cookieJar.delete(name);
+      else if (value) cookieJar.set(name, value);
+    }
+  }
+  return {
+    status: response.status,
+    body,
+    setCookies,
+    cookies: [...cookieJar.entries()].map(([name, value]) => `${name}=${value}`).join('; ')
+  };
+}
+
+async function waitForScreeningResult(baseUrl, caseId, cookies, status) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const result = await request(baseUrl, `/api/v1/cases/${caseId}`, { cookies });
+    if (result.body?.screening_results?.some((screening) => screening.status === status)) return result;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return request(baseUrl, `/api/v1/cases/${caseId}`, { cookies });
 }
 
 test('screening halts when an active source has no active list version', async () => {
@@ -76,7 +107,7 @@ test('screening fails closed for empty and missing required sources', async () =
   assert.equal(isBlockingConfirmedHit('CONFIRMED_HIT', { is_blocking: false }), false);
 });
 
-test('Slice 4 API protects tenant cases and records screening evidence', async () => {
+test('Slice 4 API protects tenant cases, reuses catalogue products, and records screening evidence', async () => {
   const run = uuid();
   const tenantId = uuid();
   const otherTenantId = uuid();
@@ -86,7 +117,10 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
   const clearPartyId = uuid();
   const confirmedPartyId = uuid();
   const nonBlockingPartyId = uuid();
-  const passwordHash = await argon2.hash(TEST_PASSWORD, { type: argon2.argon2id });
+  const potentialPartyId = uuid();
+  const manualBlockPartyId = uuid();
+  const catalogueProductId = uuid();
+  const passwordHash = await bcrypt.hash(TEST_PASSWORD, 12);
   const config = {
     databaseUrl: process.env.DATABASE_URL,
     jwtSecret: process.env.JWT_SECRET || process.env.SESSION_SECRET,
@@ -114,14 +148,15 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks).toString());
-    const candidates = ['Confirmed Party', 'Nonblocking Party'].includes(payload.name)
+    const candidates = ['Confirmed Party', 'Nonblocking Party', 'Potential Party', 'Manual Block Party'].includes(payload.name)
       ? [{
           sanctions_entry_id: reference.rows[0].id,
           score: 99,
           triggering_variant: 'confirmed party',
           triggering_algorithm: 'token_set_ratio',
           matched_name: 'confirmed party',
-          source_list: reference.rows[0].source_code
+           source_list: reference.rows[0].source_code,
+           ...(payload.name === 'Confirmed Party' || payload.name === 'Nonblocking Party' ? { country_code: 'AE' } : {})
         }]
       : [];
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -155,8 +190,14 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
     await seed.query(
       `INSERT INTO parties (id, tenant_id, legal_name, name_script, country_code) VALUES
        ($1, $2, 'Clear Party', 'LATIN', 'AE'), ($3, $2, 'Confirmed Party', 'LATIN', 'AE'),
-       ($4, $2, 'Nonblocking Party', 'LATIN', 'AE')`,
-      [clearPartyId, tenantId, confirmedPartyId, nonBlockingPartyId]
+       ($4, $2, 'Nonblocking Party', 'LATIN', 'AE'), ($5, $2, 'Potential Party', 'LATIN', NULL),
+       ($6, $2, 'Manual Block Party', 'LATIN', NULL)`,
+      [clearPartyId, tenantId, confirmedPartyId, nonBlockingPartyId, potentialPartyId, manualBlockPartyId]
+    );
+    await seed.query(
+      `INSERT INTO products (id, tenant_id, part_number, name, description, specifications, origin_country)
+       VALUES ($1, $2, 'SLICE4-REUSE', 'Catalogue test product', 'Existing tenant catalogue product', '{}'::jsonb, 'AE')`,
+      [catalogueProductId, tenantId]
     );
     await seed.query('COMMIT');
 
@@ -199,16 +240,21 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
       body: JSON.stringify({ email: `initiator-${run}@example.test`, password: TEST_PASSWORD })
     });
     assert.equal(initiatorLogin.status, 200);
-    const initiatorToken = initiatorLogin.body.access_token;
+    assert.equal(initiatorLogin.body.access_token, undefined);
+    assert.equal(initiatorLogin.body.refresh_token, undefined);
+    assert.match(initiatorLogin.setCookies.join('\n'), /control_desk_access=.*HttpOnly; Secure; SameSite=Strict/);
+    assert.match(initiatorLogin.setCookies.join('\n'), /control_desk_refresh=.*HttpOnly; Secure; SameSite=Strict/);
+    const initiatorCookies = initiatorLogin.cookies;
     const refreshAttempts = await Promise.all([
       request(apiUrl, '/api/v1/auth/refresh', {
-        method: 'POST', body: JSON.stringify({ refresh_token: initiatorLogin.body.refresh_token })
+        method: 'POST', cookies: initiatorCookies, body: '{}'
       }),
       request(apiUrl, '/api/v1/auth/refresh', {
-        method: 'POST', body: JSON.stringify({ refresh_token: initiatorLogin.body.refresh_token })
+        method: 'POST', cookies: initiatorCookies, body: '{}'
       })
     ]);
     assert.deepEqual(refreshAttempts.map((attempt) => attempt.status).sort(), [200, 401]);
+    const rotatedInitiatorCookies = refreshAttempts.find((attempt) => attempt.status === 200).cookies;
 
     const officerChallenge = await request(apiUrl, '/api/v1/auth/login', {
       method: 'POST',
@@ -220,21 +266,41 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
       body: JSON.stringify({ mfa_token: officerChallenge.body.mfa_token, code: currentTotp(MFA_SECRET) })
     });
     assert.equal(officerLogin.status, 200);
-    const officerToken = officerLogin.body.access_token;
+    const officerCookies = officerLogin.cookies;
 
     const createClear = await request(apiUrl, '/api/v1/cases', {
       method: 'POST',
-      headers: { authorization: `Bearer ${initiatorToken}` },
+      cookies: rotatedInitiatorCookies,
       body: JSON.stringify({
         case_ref: `CLEAR-${run}`, destination_country: 'AE', stated_end_use: 'Test end use',
-        parties: [{ party_id: clearPartyId, party_role: 'CONSIGNEE' }]
+        parties: [{ party_id: clearPartyId, party_role: 'CONSIGNEE' }],
+        products: [{ product_id: catalogueProductId }]
       })
     });
     assert.equal(createClear.status, 201);
     const clearCaseId = createClear.body.case_id;
+    assert.deepEqual(createClear.body.product_ids, [catalogueProductId]);
+    const linkedProduct = await pool.query(
+      `SELECT product_id, product_snapshot
+         FROM case_products
+        WHERE tenant_id = $1 AND case_id = $2`,
+      [tenantId, clearCaseId]
+    );
+    assert.equal(linkedProduct.rows.length, 1);
+    assert.equal(linkedProduct.rows[0].product_id, catalogueProductId);
+    assert.equal(linkedProduct.rows[0].product_snapshot.name, 'Catalogue test product');
+    assert.equal(
+      (await pool.query(
+        `SELECT count(*)::int AS count
+           FROM products
+          WHERE tenant_id = $1 AND part_number = 'SLICE4-REUSE'`,
+        [tenantId]
+      )).rows[0].count,
+      1
+    );
 
     const freshApproval = await request(apiUrl, `/api/v1/cases/${clearCaseId}/decision`, {
-      method: 'POST', headers: { authorization: `Bearer ${officerToken}` },
+      method: 'POST', cookies: officerCookies,
       body: JSON.stringify({ decision: 'APPROVE', rationale: 'Verification rule test' })
     });
     assert.equal(freshApproval.status, 409);
@@ -242,22 +308,20 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
     assert.equal(freshApproval.body.error.rule, 'RULE_3');
 
     const submittedClear = await request(apiUrl, `/api/v1/cases/${clearCaseId}/submit`, {
-      method: 'POST', headers: { authorization: `Bearer ${initiatorToken}` }, body: '{}'
+      method: 'POST', cookies: rotatedInitiatorCookies, body: '{}'
     });
     assert.equal(submittedClear.status, 202);
-    const loadedClear = await request(apiUrl, `/api/v1/cases/${clearCaseId}`, {
-      headers: { authorization: `Bearer ${initiatorToken}` }
-    });
+    const loadedClear = await waitForScreeningResult(apiUrl, clearCaseId, rotatedInitiatorCookies, 'CLEAR');
     assert.equal(loadedClear.status, 200);
     assert.ok(loadedClear.body.screening_results.some((result) => result.status === 'CLEAR'));
     assert.ok(loadedClear.body.screening_results.every((result) => result.list_sync_date));
-    const listedCases = await request(apiUrl, '/api/v1/cases?status=SCREENING&page=1&page_size=10', {
-      headers: { authorization: `Bearer ${initiatorToken}` }
+    const listedCases = await request(apiUrl, '/api/v1/cases?page=1&page_size=10', {
+      cookies: rotatedInitiatorCookies
     });
     assert.equal(listedCases.status, 200);
     assert.ok(listedCases.body.cases.some((entry) => entry.id === clearCaseId));
     const prohibitedHumanBlock = await request(apiUrl, `/api/v1/cases/${clearCaseId}/decision`, {
-      method: 'POST', headers: { authorization: `Bearer ${officerToken}` },
+      method: 'POST', cookies: officerCookies,
       body: JSON.stringify({ decision: 'BLOCK', rationale: 'Must follow persisted workflow' })
     });
     assert.equal(prohibitedHumanBlock.status, 409);
@@ -285,7 +349,7 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
 
     const createConfirmed = await request(apiUrl, '/api/v1/cases', {
       method: 'POST',
-      headers: { authorization: `Bearer ${initiatorToken}` },
+      cookies: rotatedInitiatorCookies,
       body: JSON.stringify({
         case_ref: `CONFIRMED-${run}`, destination_country: 'AE', stated_end_use: 'Test end use',
         parties: [{ party_id: confirmedPartyId, party_role: 'CONSIGNEE' }]
@@ -293,11 +357,13 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
     });
     const confirmedCaseId = createConfirmed.body.case_id;
     const submittedConfirmed = await request(apiUrl, `/api/v1/cases/${confirmedCaseId}/submit`, {
-      method: 'POST', headers: { authorization: `Bearer ${initiatorToken}` }, body: '{}'
+      method: 'POST', cookies: rotatedInitiatorCookies, body: '{}'
     });
-    assert.equal(submittedConfirmed.body.status, 'BLOCKED');
+    assert.equal(submittedConfirmed.status, 202);
+    const loadedConfirmed = await waitForScreeningResult(apiUrl, confirmedCaseId, rotatedInitiatorCookies, 'CONFIRMED_HIT');
+    assert.equal(loadedConfirmed.body.case.state, 'BLOCKED');
     const confirmedApproval = await request(apiUrl, `/api/v1/cases/${confirmedCaseId}/decision`, {
-      method: 'POST', headers: { authorization: `Bearer ${officerToken}` },
+      method: 'POST', cookies: officerCookies,
       body: JSON.stringify({ decision: 'APPROVE', rationale: 'Attempted prohibited approval' })
     });
     assert.equal(confirmedApproval.status, 409);
@@ -307,7 +373,7 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
     try {
       const createNonBlocking = await request(apiUrl, '/api/v1/cases', {
         method: 'POST',
-        headers: { authorization: `Bearer ${initiatorToken}` },
+        cookies: rotatedInitiatorCookies,
         body: JSON.stringify({
           case_ref: `NONBLOCK-${run}`, destination_country: 'AE', stated_end_use: 'Test end use',
           parties: [{ party_id: nonBlockingPartyId, party_role: 'CONSIGNEE' }]
@@ -315,16 +381,93 @@ test('Slice 4 API protects tenant cases and records screening evidence', async (
       });
       assert.equal(createNonBlocking.status, 201);
       const submittedNonBlocking = await request(apiUrl, `/api/v1/cases/${createNonBlocking.body.case_id}/submit`, {
-        method: 'POST', headers: { authorization: `Bearer ${initiatorToken}` }, body: '{}'
+        method: 'POST', cookies: rotatedInitiatorCookies, body: '{}'
       });
       assert.equal(submittedNonBlocking.status, 202);
-      assert.equal(submittedNonBlocking.body.status, 'REVIEW_REQUIRED');
+       const loadedNonBlocking = await waitForScreeningResult(apiUrl, createNonBlocking.body.case_id, rotatedInitiatorCookies, 'CONFIRMED_HIT');
+       assert.equal(loadedNonBlocking.body.case.state, 'REVIEW_REQUIRED');
     } finally {
       await pool.query(`UPDATE list_sources SET is_blocking = TRUE WHERE code = 'OFAC_SDN'`);
     }
 
+    const createPotential = await request(apiUrl, '/api/v1/cases', {
+      method: 'POST',
+      cookies: rotatedInitiatorCookies,
+      body: JSON.stringify({
+        case_ref: `POTENTIAL-${run}`, destination_country: 'AE', stated_end_use: 'Test end use',
+        parties: [{ party_id: potentialPartyId, party_role: 'CONSIGNEE' }]
+      })
+    });
+    const potentialCaseId = createPotential.body.case_id;
+    await request(apiUrl, `/api/v1/cases/${potentialCaseId}/submit`, {
+      method: 'POST', cookies: rotatedInitiatorCookies, body: '{}'
+    });
+    const loadedPotential = await waitForScreeningResult(apiUrl, potentialCaseId, rotatedInitiatorCookies, 'POTENTIAL_HIT');
+    assert.equal(loadedPotential.body.case.state, 'SCREENING_REVIEW');
+    const falsePositive = await request(apiUrl, `/api/v1/cases/${potentialCaseId}/sanctions-review`, {
+      method: 'POST', cookies: officerCookies,
+      body: JSON.stringify({
+        decision: 'FALSE_POSITIVE_CONFIRMED',
+        rationale: 'The high name score has no country, address, or registration corroboration.'
+      })
+    });
+    assert.equal(falsePositive.status, 202);
+    assert.equal(
+      (await pool.query(
+        `SELECT decision FROM screening_review_decisions WHERE case_id = $1`,
+        [potentialCaseId]
+      )).rows[0].decision,
+      'FALSE_POSITIVE_CONFIRMED'
+    );
+
+    const createManualBlock = await request(apiUrl, '/api/v1/cases', {
+      method: 'POST',
+      cookies: rotatedInitiatorCookies,
+      body: JSON.stringify({
+        case_ref: `MANUAL-BLOCK-${run}`, destination_country: 'AE', stated_end_use: 'Test end use',
+        parties: [{ party_id: manualBlockPartyId, party_role: 'CONSIGNEE' }]
+      })
+    });
+    const manualBlockCaseId = createManualBlock.body.case_id;
+    await request(apiUrl, `/api/v1/cases/${manualBlockCaseId}/submit`, {
+      method: 'POST', cookies: rotatedInitiatorCookies, body: '{}'
+    });
+    const loadedManualBlock = await waitForScreeningResult(apiUrl, manualBlockCaseId, rotatedInitiatorCookies, 'POTENTIAL_HIT');
+    assert.equal(loadedManualBlock.body.case.state, 'SCREENING_REVIEW');
+    const confirmedReview = await request(apiUrl, `/api/v1/cases/${manualBlockCaseId}/sanctions-review`, {
+      method: 'POST', cookies: officerCookies,
+      body: JSON.stringify({
+        decision: 'SANCTIONS_HIT_CONFIRMED',
+        rationale: 'Officer review confirms the listed party is the screened entity.'
+      })
+    });
+    assert.equal(confirmedReview.status, 200);
+    assert.equal(confirmedReview.body.status, 'BLOCKED');
+    assert.equal(
+      (await pool.query(
+        `SELECT event_type FROM audit_events WHERE case_id = $1 AND event_type = 'SANCTIONS_HIT_CONFIRMED'`,
+        [manualBlockCaseId]
+      )).rows.length,
+      1
+    );
+
     const auditCount = await pool.query(`SELECT count(*)::int AS count FROM audit_events WHERE tenant_id = $1`, [tenantId]);
     assert.ok(auditCount.rows[0].count >= 8);
+
+    const session = await request(apiUrl, '/api/v1/auth/session', { cookies: rotatedInitiatorCookies });
+    assert.equal(session.status, 200);
+    assert.equal(session.body.user.user_id, initiatorId);
+    const loggedOut = await request(apiUrl, '/api/v1/auth/logout', {
+      method: 'POST',
+      cookies: rotatedInitiatorCookies,
+      body: '{}'
+    });
+    assert.equal(loggedOut.status, 200);
+    assert.equal(loggedOut.body.signed_out, true);
+    assert.equal(loggedOut.setCookies.length, 2);
+    assert.ok(loggedOut.setCookies.every((cookie) => cookie.includes('Max-Age=0') && cookie.includes('HttpOnly') && cookie.includes('Secure') && cookie.includes('SameSite=Strict')));
+    const sessionAfterLogout = await request(apiUrl, '/api/v1/auth/session', { cookies: loggedOut.cookies });
+    assert.equal(sessionAfterLogout.status, 401);
 
     const rollbackCaseId = uuid();
     const rollbackClient = await pool.connect();

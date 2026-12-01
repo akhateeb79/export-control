@@ -46,15 +46,26 @@ async function thresholds(client, tenantId) {
        FROM threshold_definitions d
        LEFT JOIN tenant_thresholds t
          ON t.code = d.code AND t.tenant_id = $1
-      WHERE d.code LIKE 'SANCTIONS_%'`,
+      WHERE d.code IN (
+        'SCREENING_CONFIRMED_HIT_THRESHOLD',
+        'SCREENING_POTENTIAL_HIT_THRESHOLD',
+        'SCREENING_REQUIRE_CORROBORATION',
+        'SANCTIONS_CONFIRMED',
+        'SANCTIONS_POSSIBLE_HIT'
+      )`,
     [tenantId]
   );
-  const confirmed = result.rows.find((row) => row.code.includes('CONFIRMED'));
-  const possible = result.rows.find((row) => row.code.includes('POSSIBLE'));
+  const confirmed = result.rows.find((row) => row.code === 'SCREENING_CONFIRMED_HIT_THRESHOLD')
+    || result.rows.find((row) => row.code === 'SANCTIONS_CONFIRMED');
+  const possible = result.rows.find((row) => row.code === 'SCREENING_POTENTIAL_HIT_THRESHOLD')
+    || result.rows.find((row) => row.code === 'SANCTIONS_POSSIBLE_HIT');
   if (!confirmed || !possible) throw new ApiError(500, 'CONFIGURATION_ERROR');
   return {
     confirmed: Number(confirmed.value),
-    possible: Number(possible.value)
+    possible: Number(possible.value),
+    requireCorroboration: Boolean(Number(
+      result.rows.find((row) => row.code === 'SCREENING_REQUIRE_CORROBORATION')?.value ?? 1
+    ))
   };
 }
 
@@ -84,12 +95,21 @@ async function hasLicenceRecord(client, caseId) {
 
 async function loadScreeningSubjects(client, caseId) {
   const parties = await client.query(
-    `SELECT cp.party_id, p.legal_name, p.name_script, p.country_code, NULL::text AS owner_name
+    `SELECT cp.party_id, p.legal_name AS name, p.name_script AS script, p.country_code,
+            p.address, p.registration_no, NULL::text AS owner_name
        FROM case_parties cp
        JOIN parties p ON p.id = cp.party_id
       WHERE cp.case_id = $1
-     UNION ALL
-     SELECT cp.party_id, p.legal_name, p.name_script, p.country_code, po.owner_name
+      UNION ALL
+      SELECT cp.party_id, p.original_script_name AS name, 'ARABIC' AS script, p.country_code,
+             p.address, p.registration_no, NULL::text AS owner_name
+       FROM case_parties cp
+       JOIN parties p ON p.id = cp.party_id
+      WHERE cp.case_id = $1
+        AND NULLIF(trim(p.original_script_name), '') IS NOT NULL
+      UNION ALL
+      SELECT cp.party_id, p.legal_name AS name, p.name_script AS script, p.country_code,
+             p.address, p.registration_no, po.owner_name
        FROM case_parties cp
        JOIN parties p ON p.id = cp.party_id
        JOIN party_owners po ON po.party_id = p.id
@@ -99,9 +119,11 @@ async function loadScreeningSubjects(client, caseId) {
   );
   return parties.rows.map((row) => ({
     partyId: row.party_id,
-    name: row.owner_name || row.legal_name,
-    script: String(row.name_script || 'LATIN').toLowerCase(),
+    name: row.owner_name || row.name,
+    script: String(row.script || 'LATIN').toLowerCase(),
     country: row.country_code,
+    address: row.address,
+    registrationNo: row.registration_no,
     ownerName: row.owner_name
   }));
 }
@@ -124,10 +146,55 @@ async function requestMatch(config, subject) {
   return payload.candidates;
 }
 
-function statusFor(score, values) {
-  if (score >= values.confirmed) return 'CONFIRMED_HIT';
-  if (score >= values.possible) return 'POSSIBLE_HIT';
+function statusFor(score, values, corroboration = {}) {
+  if (score >= values.confirmed) {
+    return values.requireCorroboration && !corroboration.hasAny
+      ? 'POTENTIAL_HIT'
+      : 'CONFIRMED_HIT';
+  }
+  if (score >= values.possible) return 'POTENTIAL_HIT';
   return 'CLEAR';
+}
+
+function normaliseEvidence(value) {
+  return String(value || '')
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .split(/\s+/)
+    .filter((token) => token.length > 1);
+}
+
+function corroborationFor(subject, evidence) {
+  const countryMatch = Boolean(subject.country && evidence.country_code
+    && String(subject.country).toUpperCase() === String(evidence.country_code).toUpperCase());
+  const subjectAddress = new Set(normaliseEvidence(subject.address));
+  const listedAddress = new Set(normaliseEvidence(evidence.remarks));
+  const addressTokenOverlap = [...subjectAddress].filter((token) => listedAddress.has(token)).length;
+  const registration = String(subject.registrationNo || '').trim().toLocaleLowerCase();
+  const registrationMatch = Boolean(registration
+    && (evidence.identifiers || []).some((identifier) => String(identifier.id_value || '').trim().toLocaleLowerCase() === registration));
+  return {
+    countryMatch,
+    addressTokenOverlap,
+    registrationMatch,
+    hasAny: countryMatch || addressTokenOverlap >= 2 || registrationMatch
+  };
+}
+
+async function loadCandidateEvidence(client, candidateIds) {
+  if (!candidateIds.length) return new Map();
+  const result = await client.query(
+    `SELECT se.id, se.country_code, se.remarks,
+            COALESCE(jsonb_agg(jsonb_build_object(
+              'id_type', sei.id_type, 'id_value', sei.id_value
+            )) FILTER (WHERE sei.id IS NOT NULL), '[]'::jsonb) AS identifiers
+       FROM sanctions_entries se
+       LEFT JOIN sanctions_entry_identifiers sei ON sei.entry_id = se.id
+      WHERE se.id = ANY($1::uuid[])
+      GROUP BY se.id`,
+    [candidateIds]
+  );
+  return new Map(result.rows.map((row) => [String(row.id), row]));
 }
 
 function isBlockingConfirmedHit(status, source) {
@@ -158,7 +225,8 @@ async function insertScreeningResult(client, { tenantId, caseId, partyId, source
       source_code: sourceCode,
       list_version_id: versionId,
       screened_name: subject.name,
-      beneficial_owner: Boolean(subject.ownerName)
+        beneficial_owner: Boolean(subject.ownerName),
+        corroboration: candidate?.corroboration || null
     }
   });
   return status;
@@ -184,10 +252,23 @@ async function screenCase(client, config, { tenantId, caseRecord }) {
   if (!subjects.length) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['parties'] });
 
   let confirmed = false;
+  let potential = false;
   let possible = false;
   let resultCount = 0;
   for (const subject of subjects) {
-    const candidates = await requestMatch(config, subject);
+    const exclusions = await client.query(
+      `SELECT matched_entry_id, source_code
+         FROM screening_review_decisions
+        WHERE case_id = $1 AND party_id = $2 AND decision = 'FALSE_POSITIVE_CONFIRMED'`,
+      [caseRecord.id, subject.partyId]
+    );
+    const excluded = new Set(exclusions.rows.map((row) => `${row.source_code}:${row.matched_entry_id}`));
+    const candidates = (await requestMatch(config, subject))
+      .filter((candidate) => !excluded.has(`${candidate.source_list}:${candidate.sanctions_entry_id}`));
+    const evidence = await loadCandidateEvidence(
+      client,
+      [...new Set(candidates.map((candidate) => candidate.sanctions_entry_id).filter(Boolean))]
+    );
     if (!candidates.length) {
       await insertScreeningResult(client, {
         tenantId, caseId: caseRecord.id, partyId: subject.partyId,
@@ -201,18 +282,26 @@ async function screenCase(client, config, { tenantId, caseRecord }) {
       const version = versions.get(candidate.source_list);
       if (!version) continue;
       const score = Number(candidate.score);
-      const status = statusFor(score, values);
+      const corroboration = corroborationFor(subject, {
+        ...(evidence.get(String(candidate.sanctions_entry_id)) || {}),
+        country_code: evidence.get(String(candidate.sanctions_entry_id))?.country_code || candidate.country_code,
+        remarks: evidence.get(String(candidate.sanctions_entry_id))?.remarks || candidate.remarks,
+        identifiers: evidence.get(String(candidate.sanctions_entry_id))?.identifiers || candidate.identifiers || []
+      });
+      const status = statusFor(score, values, corroboration);
       confirmed ||= isBlockingConfirmedHit(status, version);
+      potential ||= status === 'POTENTIAL_HIT';
       possible ||= status === 'POSSIBLE_HIT' || (status === 'CONFIRMED_HIT' && !version.is_blocking);
       await insertScreeningResult(client, {
         tenantId, caseId: caseRecord.id, partyId: subject.partyId,
-        sourceCode: version.code, versionId: version.id, status, score, candidate, subject
+        sourceCode: version.code, versionId: version.id, status, score,
+        candidate: { ...candidate, corroboration }, subject
       });
       resultCount += 1;
     }
   }
 
-  const state = confirmed ? 'BLOCKED' : possible ? 'REVIEW_REQUIRED' : 'SCREENING';
+  const state = confirmed ? 'BLOCKED' : potential ? 'SCREENING_REVIEW' : possible ? 'REVIEW_REQUIRED' : 'SCREENING';
   if (state !== 'SCREENING') await assertSystemTransition(client, { ...caseRecord, state: 'SCREENING' }, state);
   await client.query(
     `UPDATE compliance_cases
@@ -230,5 +319,7 @@ module.exports = {
   hasComprehensiveEmbargo,
   hasLicenceRecord,
   isBlockingConfirmedHit,
+  statusFor,
+  corroborationFor,
   screenCase
 };

@@ -135,33 +135,37 @@ function daysFromToday(value) {
 }
 
 function StepIndicator({ step }) {
-  const STEPS = ['Upload', 'Review', 'Submitted'];
+  const STEPS = [
+    { n: 1, label: 'Upload Documents', desc: 'PDF · JPG · PNG · DOCX' },
+    { n: 2, label: 'Review Extraction', desc: 'Verify AI-extracted fields' },
+    { n: 3, label: 'Screening Launched', desc: '9-agent pipeline starts' },
+  ];
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0 }} aria-label="Case intake progress">
-      {STEPS.map((label, index) => {
-        const number = index + 1;
-        const isActive   = number === step;
-        const isComplete = number < step;
-        const isFuture   = number > step;
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0, padding: '20px 24px 0' }} aria-label="Case intake progress">
+      {STEPS.map(({ n, label, desc }) => {
+        const isActive   = n === step;
+        const isComplete = n < step;
+        const isFuture   = n > step;
         return (
-          <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+          <div key={n} style={{ display: 'flex', alignItems: 'center', flex: n < STEPS.length ? 1 : '0 0 auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, flexShrink: 0 }}>
               <div style={{
-                width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 11, fontWeight: 700, fontFamily: 'var(--cd-font-mono)',
-                background: isComplete ? 'var(--cd-accent-primary)' : isActive ? 'var(--cd-accent-primary)' : 'transparent',
-                border: isFuture ? '2px solid var(--cd-border-default)' : '2px solid var(--cd-accent-primary)',
+                width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 12, fontWeight: 700, fontFamily: 'var(--cd-font-mono)',
+                background: isComplete ? '#34D399' : isActive ? 'var(--cd-accent-primary)' : 'transparent',
+                border: `2px solid ${isComplete ? '#34D399' : isActive ? 'var(--cd-accent-primary)' : 'var(--cd-border-default)'}`,
                 color: isFuture ? 'var(--cd-text-muted)' : '#fff',
                 transition: 'all 0.2s',
               }}>
-                {isComplete ? '✓' : number}
+                {isComplete ? '✓' : n}
               </div>
-              <span style={{ fontSize: 10, fontWeight: isActive ? 700 : 500, color: isFuture ? 'var(--cd-text-muted)' : isActive ? 'var(--cd-accent-primary)' : 'var(--cd-text-secondary)', whiteSpace: 'nowrap' }}>
-                {label}
-              </span>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 11, fontWeight: isActive ? 700 : 500, color: isFuture ? 'var(--cd-text-muted)' : isActive ? 'var(--cd-accent-primary)' : 'var(--cd-text-secondary)', whiteSpace: 'nowrap' }}>{label}</div>
+                <div style={{ fontSize: 10, color: 'var(--cd-text-muted)', whiteSpace: 'nowrap' }}>{desc}</div>
+              </div>
             </div>
-            {number < STEPS.length && (
-              <div style={{ width: 48, height: 2, margin: '0 4px', marginBottom: 20, background: isComplete ? 'var(--cd-accent-primary)' : 'var(--cd-border-default)', transition: 'background 0.2s' }} />
+            {n < STEPS.length && (
+              <div style={{ flex: 1, height: 2, margin: '0 8px', marginBottom: 28, background: isComplete ? '#34D399' : 'var(--cd-border-default)', transition: 'background 0.3s' }} />
             )}
           </div>
         );
@@ -525,8 +529,18 @@ export default function NewCase() {
     event.preventDefault();
     setSubmitState({ busy: true, error: '' });
     const rawDate = values.ship_date;
-    const parsedDate = rawDate ? new Date(rawDate) : null;
-    const isoDate = parsedDate && !isNaN(parsedDate) ? parsedDate.toISOString().slice(0, 10) : rawDate;
+    const isoDate = (() => {
+      if (!rawDate) return rawDate;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return rawDate;
+      // "30 September 2026" or "September 30, 2026"
+      const months = { january:'01',february:'02',march:'03',april:'04',may:'05',june:'06',july:'07',august:'08',september:'09',october:'10',november:'11',december:'12',jan:'01',feb:'02',mar:'03',apr:'04',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12' };
+      const dmy = rawDate.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+      if (dmy && months[dmy[2].toLowerCase()]) return `${dmy[3]}-${months[dmy[2].toLowerCase()]}-${dmy[1].padStart(2,'0')}`;
+      const mdy = rawDate.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+      if (mdy && months[mdy[1].toLowerCase()]) return `${mdy[3]}-${months[mdy[1].toLowerCase()]}-${mdy[2].padStart(2,'0')}`;
+      const p = new Date(rawDate);
+      return p && !isNaN(p) ? p.toISOString().slice(0, 10) : rawDate;
+    })();
     const confirmedFields = { ...values, destination_country: toIsoCountry(values.destination_country), case_ref: caseRef, ship_date: isoDate };
     const flatLineItems = (lineItems || []).map((item) => ({
       line_number: item.line_number,
@@ -584,8 +598,19 @@ export default function NewCase() {
   }
 
   return (
-    <div className="intake-page">
-      <StepIndicator step={step} />
+    <div className="intake-page" style={{ background: 'var(--cd-bg-page)', minHeight: '100vh' }}>
+      <div style={{ background: 'var(--cd-bg-surface)', borderBottom: '1px solid var(--cd-border-default)', paddingBottom: 16 }}>
+        <div style={{ padding: '14px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div>
+            <h1 style={{ fontSize: 16, fontWeight: 700, color: 'var(--cd-text-primary)', margin: 0 }}>New Compliance Case</h1>
+            <p style={{ fontSize: 11, color: 'var(--cd-text-muted)', margin: '2px 0 0' }}>Upload shipping documents to start the 9-agent screening pipeline</p>
+          </div>
+          <span style={{ fontSize: 10, fontFamily: 'var(--cd-font-mono)', fontWeight: 700, color: 'var(--cd-text-muted)', padding: '3px 10px', borderRadius: 6, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)' }}>
+            §18 AWG / BAFA ICP Criterion 04
+          </span>
+        </div>
+        <StepIndicator step={step} />
+      </div>
       {step === 1 && uploadState.busy && (
         <div style={{
           position: 'fixed', inset: 0, zIndex: 200,

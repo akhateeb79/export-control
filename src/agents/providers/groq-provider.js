@@ -1,7 +1,7 @@
 'use strict';
 
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL = 'llama-3.1-8b-instant';
+const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 
 function providerError(code, message) {
   const error = new Error(message);
@@ -40,10 +40,12 @@ async function invokeGroq(config, agent, input) {
       const detail = upstreamMessage ? `: ${upstreamMessage.slice(0, 500)}` : '';
       throw providerError('MODEL_PROVIDER_FAILED', `Groq provider returned ${response.status}${detail}`);
     }
-    const text = payload?.choices?.[0]?.message?.content;
-    if (!text) throw providerError('MODEL_OUTPUT_INVALID', 'Groq provider did not return text output');
+    const raw = payload?.choices?.[0]?.message?.content;
+    if (!raw) throw providerError('MODEL_OUTPUT_INVALID', 'Groq provider did not return text output');
+    // Strip reasoning/preamble — find first { or [ and last } or ]
+    const text = raw.replace(/^[\s\S]*?(?=\{|\[)/, '').replace(/(?<=\}|\])[\s\S]*$/, '');
     try {
-      return JSON.parse(text);
+      return JSON.parse(text || raw);
     } catch {
       throw providerError('MODEL_OUTPUT_INVALID', 'Groq model output was not valid JSON');
     }

@@ -150,6 +150,27 @@ test('Slice 5 classification routes missing inputs, avoids empty candidate reaso
     }, config.jwtSecret, { algorithm: 'HS256', expiresIn: '15m' });
     const headers = { authorization: `Bearer ${token}` };
 
+    // Clean up any pre-existing rows from the restored production database that
+    // share the same product name and would pollute the classification cache.
+    await pool.query(`
+      DELETE FROM classification_results
+       WHERE case_id IN (
+         SELECT cc.id FROM compliance_cases cc
+           JOIN case_products cp ON cp.case_id = cc.id
+           JOIN products p ON p.id = cp.product_id
+          WHERE p.name IN ('Missing laser', 'Excluded laser', 'Standard wooden office chair')
+       )
+    `);
+    await pool.query(`
+      DELETE FROM classification_jobs
+       WHERE case_id IN (
+         SELECT cc.id FROM compliance_cases cc
+           JOIN case_products cp ON cp.case_id = cc.id
+           JOIN products p ON p.id = cp.product_id
+          WHERE p.name IN ('Missing laser', 'Excluded laser', 'Standard wooden office chair')
+       )
+    `);
+
     try {
       const missingCase = await makeCase({
         name: 'Missing laser', description: 'Laboratory laser with no output power provided.', specifications: {}
@@ -219,6 +240,26 @@ test('Slice 5 classification routes missing inputs, avoids empty candidate reaso
     } finally {
       await pool.query(`UPDATE eccn_entries SET is_current = TRUE WHERE version_id = $1 AND eccn = '6A005'`, [originalVersion]);
       if (newVersionId) await pool.query(`SELECT activate_control_list_version($1)`, [originalVersion]);
+      await pool.query(`
+        DELETE FROM classification_results
+         WHERE case_id IN (
+           SELECT cc.id FROM compliance_cases cc
+             JOIN case_products cp ON cp.case_id = cc.id
+             JOIN products p ON p.id = cp.product_id
+            WHERE p.name IN ('Missing laser', 'Excluded laser', 'Standard wooden office chair')
+              AND cc.tenant_id = $1
+         )
+      `, [tenantId]);
+      await pool.query(`
+        DELETE FROM classification_jobs
+         WHERE case_id IN (
+           SELECT cc.id FROM compliance_cases cc
+             JOIN case_products cp ON cp.case_id = cc.id
+             JOIN products p ON p.id = cp.product_id
+            WHERE p.name IN ('Missing laser', 'Excluded laser', 'Standard wooden office chair')
+              AND cc.tenant_id = $1
+         )
+      `, [tenantId]);
       await new Promise((resolve) => server.close(resolve));
     }
   } finally {

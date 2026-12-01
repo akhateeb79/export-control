@@ -8,6 +8,7 @@ INSERT INTO workflow_transitions (
 ) VALUES
   ('DRAFT', 'SCREENING', NULL, 'mandatory_fields_present', FALSE, FALSE),
   ('SCREENING', 'REVIEW_REQUIRED', NULL, 'possible_hit OR low_confidence OR unresolved_red_flag', FALSE, FALSE),
+  ('SCREENING', 'SCREENING_REVIEW', NULL, 'potential_sanctions_match', FALSE, TRUE),
   ('SCREENING', 'BLOCKED', NULL, 'confirmed_sanctions_match OR comprehensive_embargo_without_licence', FALSE, TRUE),
   ('SCREENING', 'APPROVED', NULL, 'all_agents_clear AND no_rule_fired AND plan_permits_auto_clear', FALSE, TRUE),
   ('REVIEW_REQUIRED', 'ESCALATED', 'COMPLIANCE_OFFICER', 'requires_escalation', TRUE, FALSE),
@@ -18,5 +19,7 @@ INSERT INTO workflow_transitions (
   ('DRAFT', 'CLOSED', 'COMPLIANCE_OFFICER', 'case_abandoned_with_rationale', TRUE, FALSE),
   ('SCREENING', 'CLOSED', 'COMPLIANCE_OFFICER', 'case_abandoned_with_rationale', TRUE, FALSE),
   ('REVIEW_REQUIRED', 'CLOSED', 'COMPLIANCE_OFFICER', 'case_abandoned_with_rationale', TRUE, FALSE),
+  ('SCREENING_REVIEW', 'SCREENING', 'COMPLIANCE_OFFICER', 'false_positive_confirmed', TRUE, TRUE),
+  ('SCREENING_REVIEW', 'BLOCKED', 'COMPLIANCE_OFFICER', 'human_block_decision', TRUE, TRUE),
   ('ESCALATED', 'CLOSED', 'COMPLIANCE_OFFICER', 'case_abandoned_with_rationale', TRUE, FALSE)
 ON CONFLICT (from_state, to_state) DO NOTHING;

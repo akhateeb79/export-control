@@ -5,7 +5,22 @@ const { Pool } = require('pg');
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function createPool(config) {
-  return new Pool({ connectionString: config.databaseUrl });
+  const pool = new Pool({
+    connectionString: config.databaseUrl,
+    // Keep TCP connections alive so the OS doesn't silently drop them
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    // Hard limit: if the server goes away, fail fast rather than hang forever
+    connectionTimeoutMillis: 10000,
+    // Recycle idle connections before the DB/firewall drops them (default 10s idle → crash)
+    idleTimeoutMillis: 30000,
+  });
+  // A pg client can emit 'error' if the socket dies while idle in the pool.
+  // Without this handler Node.js treats it as an uncaughtException and crashes.
+  pool.on('error', (err) => {
+    console.error('[pg-pool] idle client error (reconnecting):', err.message);
+  });
+  return pool;
 }
 
 function assertUuid(value, label) {
@@ -21,6 +36,10 @@ async function beginTenantTransaction(client, tenantId) {
   await client.query(`SET LOCAL app.tenant_id = '${safeTenantId}'`);
 }
 
+async function beginPlatformTransaction(client) {
+  await client.query('BEGIN');
+}
+
 function uuidV7() {
   const bytes = require('node:crypto').randomBytes(16);
   const timestamp = BigInt(Date.now());
@@ -33,4 +52,4 @@ function uuidV7() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-module.exports = { assertUuid, beginTenantTransaction, createPool, uuidV7 };
+module.exports = { assertUuid, beginPlatformTransaction, beginTenantTransaction, createPool, uuidV7 };

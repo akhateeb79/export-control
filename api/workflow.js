@@ -51,11 +51,14 @@ async function guardPasses(client, transition, caseRecord, context = {}) {
       return result.rows[0].passes;
     }
     case 'possible_hit OR low_confidence OR unresolved_red_flag': {
+      // low_confidence branch: the orchestrator sets this when classification
+      // completes but is inconclusive (requires human review).
+      if (context.lowConfidence) return true;
       const result = await client.query(
         `SELECT (
            EXISTS (
              SELECT 1 FROM screening_results
-              WHERE case_id = $1 AND tenant_id = $2 AND status = 'POSSIBLE_HIT'
+              WHERE case_id = $1 AND tenant_id = $2 AND status IN ('POSSIBLE_HIT', 'POTENTIAL_HIT')
            )
            OR EXISTS (
              SELECT 1
@@ -77,6 +80,19 @@ async function guardPasses(client, transition, caseRecord, context = {}) {
       );
       return result.rows[0].passes;
     }
+    case 'potential_sanctions_match': {
+      const result = await client.query(
+        `SELECT EXISTS (
+           SELECT 1
+             FROM screening_results
+            WHERE case_id = $1 AND tenant_id = $2 AND status = 'POTENTIAL_HIT'
+         ) AS passes`,
+        [caseRecord.id, caseRecord.tenant_id]
+      );
+      return result.rows[0].passes;
+    }
+    case 'false_positive_confirmed':
+      return Boolean(context.falsePositiveConfirmed && context.rationale);
     case 'screening_complete AND classification_complete': {
       const result = await client.query(
         `SELECT

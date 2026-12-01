@@ -76,7 +76,10 @@ function Shell({ session, onSignOut, onSessionUpdate }) {
 
   if (['COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'SUPER_ADMIN'].includes(role) &&
       location.pathname.startsWith('/cases/') && location.pathname.endsWith('/monitor')) {
-    return <div className="min-h-screen bg-ink text-slate-100"><CaseMonitor /></div>;
+    const monitorId = location.pathname.split('/')[2];
+    if (monitorId && monitorId !== 'undefined') {
+      return <div className="min-h-screen bg-ink text-slate-100"><CaseMonitor /></div>;
+    }
   }
 
   return (

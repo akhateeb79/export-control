@@ -16,14 +16,16 @@ function hash(value) {
 }
 
 async function writeAudit(client, event) {
+  const auditScope = event.tenantId || '__platform__';
+  const auditId = uuidV7();
   await client.query(
     `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
-    [event.tenantId]
+    [auditScope]
   );
   const previous = await client.query(
     `SELECT entry_hash
        FROM audit_events
-      WHERE tenant_id = $1
+      WHERE tenant_id IS NOT DISTINCT FROM $1
       ORDER BY sequence_no DESC, occurred_at DESC
       LIMIT 1`,
     [event.tenantId]
@@ -48,7 +50,7 @@ async function writeAudit(client, event) {
        before_state, after_state, rationale, prev_hash, entry_hash
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
-      uuidV7(),
+      auditId,
       event.tenantId,
       event.caseId || null,
       event.eventType,
@@ -62,6 +64,24 @@ async function writeAudit(client, event) {
       entryHash
     ]
   );
+  if (event.caseId) {
+    await client.query(
+      `SELECT pg_notify($1, $2)`,
+      [
+        `case_monitor_${event.caseId}`,
+        JSON.stringify({
+          audit_event_id: auditId,
+          case_id: event.caseId,
+          event_type: event.eventType,
+          actor_type: event.actorType,
+          before_state: event.beforeState || null,
+          after_state: event.afterState || null,
+          rationale: event.rationale || null
+        })
+      ]
+    );
+  }
+  return auditId;
 }
 
 module.exports = { writeAudit };

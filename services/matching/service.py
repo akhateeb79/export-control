@@ -93,6 +93,9 @@ class ScreeningService:
                         "triggering_algorithm": triggering_algorithm,
                         "matched_name": candidate["matched_name"],
                         "source_list": candidate["source_list"],
+                        "country_code": candidate.get("country_code"),
+                        "remarks": candidate.get("remarks"),
+                        "identifiers": candidate.get("identifiers") or [],
                     }
                 )
 

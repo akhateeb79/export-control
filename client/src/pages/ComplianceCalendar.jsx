@@ -1,0 +1,21 @@
+import { useEffect, useState } from 'react';
+import { apiFetch, apiFetchRaw } from '../lib/api';
+import { getSession } from '../lib/auth';
+
+export default function ComplianceCalendar() {
+  const readOnly = getSession()?.user?.role === 'COMPLIANCE_VIEWER';
+  const [events, setEvents] = useState([]);
+  const [form, setForm] = useState({ title: '', event_type: 'REVIEW', due_date: '', description: '' });
+  const [state, setState] = useState({ loading: true, busy: false, error: '' });
+  async function load() {
+    try { const result = await apiFetch('/api/v1/features/calendar'); setEvents(result.events || []); } catch (error) { setState((current) => ({ ...current, error: error.message })); } finally { setState((current) => ({ ...current, loading: false })); }
+  }
+  useEffect(() => { load(); }, []);
+  async function add(event) {
+    event.preventDefault(); setState((current) => ({ ...current, busy: true, error: '' }));
+    try { await apiFetch('/api/v1/features/calendar', { method: 'POST', body: JSON.stringify(form) }); setForm({ title: '', event_type: 'REVIEW', due_date: '', description: '' }); await load(); } catch (error) { setState((current) => ({ ...current, error: error.message })); } finally { setState((current) => ({ ...current, busy: false })); }
+  }
+  async function toggle(item) { await apiFetch(`/api/v1/features/calendar/${item.id}`, { method: 'PATCH', body: JSON.stringify({ completed: !item.completed_at }) }); await load(); }
+  async function downloadIcs() { const response = await apiFetchRaw('/api/v1/features/calendar.ics'); const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = 'compliance-calendar.ics'; link.click(); URL.revokeObjectURL(url); }
+  return <div className="page"><header className="page-header"><div><p className="eyebrow">ICP programme / planning</p><h1>Compliance calendar</h1><p className="page-subtitle">Track reviews, training, renewals, and case-specific compliance dates.</p></div><button className="button-secondary" onClick={downloadIcs}>Export ICS</button></header>{state.error && <div className="callout callout-danger mb-5">{state.error}</div>}{!readOnly && <section className="panel"><form className="grid gap-3 md:grid-cols-[1fr_180px_160px_auto]" onSubmit={add}><input className="field" required placeholder="Event title" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /><select className="field" value={form.event_type} onChange={(event) => setForm({ ...form, event_type: event.target.value })}><option>REVIEW</option><option>TRAINING</option><option>RENEWAL</option><option>AUDIT</option><option>CASE_DEADLINE</option></select><input className="field" required type="date" value={form.due_date} onChange={(event) => setForm({ ...form, due_date: event.target.value })} /><button className="button-primary" disabled={state.busy}>{state.busy ? 'Adding…' : 'Add event'}</button><textarea className="field md:col-span-4" placeholder="Description (optional)" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></form></section>}<section className="panel mt-5">{state.loading ? <div className="empty-state">Loading calendar…</div> : !events.length ? <div className="empty-state">No compliance dates have been scheduled.</div> : <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Date</th><th>Event</th><th>Type</th><th>Owner</th><th>Status</th><th /></tr></thead><tbody>{events.map((item) => <tr key={item.id}><td>{item.due_date}</td><td className="text-white">{item.title}<span className="block text-xs text-slate-500">{item.description || item.case_ref || ''}</span></td><td>{item.event_type}</td><td>{item.owner_name || 'Unassigned'}</td><td>{item.completed_at ? 'Complete' : 'Open'}</td><td>{!readOnly && <button className="button-quiet" onClick={() => toggle(item)}>{item.completed_at ? 'Reopen' : 'Complete'}</button>}</td></tr>)}</tbody></table></div>}</section></div>;
+}

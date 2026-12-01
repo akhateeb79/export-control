@@ -30,7 +30,7 @@ test('Groq provider uses the sandbox model and returns classification JSON', asy
     assert.equal(request.init.method, 'POST');
     assert.equal(request.init.headers.authorization, 'Bearer unit-test-key');
     const body = JSON.parse(request.init.body);
-    assert.equal(body.model, 'llama-3.1-8b-instant');
+    assert.equal(body.model, process.env.GROQ_FALLBACK_MODEL || 'qwen/qwen3.8-27b');
     assert.deepEqual(body.response_format, { type: 'json_object' });
   } finally {
     global.fetch = previousFetch;

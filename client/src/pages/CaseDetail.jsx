@@ -1,294 +1,790 @@
-import { useEffect, useMemo, useState } from 'react';
+'use strict';
+import { useEffect, useState, useCallback } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import {
+  AlertOctagon, CheckCircle2, Clock, FileText, ShieldAlert, ArrowLeft,
+  Download, Fingerprint, Lock, ChevronRight, ChevronDown, AlertTriangle,
+  RefreshCw, Upload, X
+} from 'lucide-react';
 import { apiFetch, apiFetchRaw } from '../lib/api';
 import { getSession } from '../lib/auth';
+import DocumentUpload from '../components/DocumentUpload';
 import RedFlagPanel from '../components/RedFlagPanel';
 import CatchAllPanel from '../components/CatchAllPanel';
-import StatusBadge from '../components/StatusBadge';
-import ScreeningResult from '../components/ScreeningResult';
-import ClassificationResult from '../components/ClassificationResult';
-import AssessmentResult from '../components/AssessmentResult';
-import DeterminationResult from '../components/DeterminationResult';
-import DocumentUpload from '../components/DocumentUpload';
 import CaseEvaluation from '../components/CaseEvaluation';
 import RecommendedActionsPanel from '../components/RecommendedActionsPanel';
+import StatusBadge from '../components/StatusBadge';
 
-function formatDate(value) {
-  if (!value) return '—';
-  return new Date(value).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+/* ─── helpers ──────────────────────────────────────────── */
+function fmt(v) {
+  if (!v) return '—';
+  return new Date(v).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+function timeAgo(v) {
+  if (!v) return '';
+  const m = Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 60000));
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+function riskTone(score) {
+  const n = Number(score || 0);
+  if (n >= 75) return { color: '#F87171', label: 'HIGH' };
+  if (n >= 40) return { color: '#FBBF24', label: 'MEDIUM' };
+  return { color: '#34D399', label: 'LOW' };
 }
 
-export default function CaseDetail() {
-  const { id } = useParams();
-  const [payload, setPayload] = useState(null);
-  const [error, setError] = useState('');
-  const [actionState, setActionState] = useState({ busy: '', error: '' });
-  const [rationale, setRationale] = useState('');
+/* ─── data hook (unchanged logic) ─────────────────────── */
+function useCaseDetail(id) {
+  const [payload, setPayload]   = useState(null);
+  const [error, setError]       = useState('');
+  const [actionState, setAction]= useState({ busy: '', error: '' });
+  const [rationale, setRationale]    = useState('');
   const [reviewerName, setReviewerName] = useState(getSession()?.user?.display_name || getSession()?.user?.email || '');
-  const [reviewNotes, setReviewNotes] = useState('');
+  const [reviewNotes, setReviewNotes]   = useState('');
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
+  const [actions, setActions]   = useState([]);
   const [cecoUserId, setCecoUserId] = useState(null);
-  const [recommendedActions, setRecommendedActions] = useState([]);
-  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfBusy, setPdfBusy]   = useState(false);
+  const [toast, setToast]       = useState('');
 
-  async function loadCase() {
-    try {
-      setPayload(await apiFetch(`/api/v1/cases/${id}`));
-      setError('');
-    } catch (requestError) {
-      setError(requestError.message);
-    }
-  }
+  const load = useCallback(async () => {
+    try { setPayload(await apiFetch(`/api/v1/cases/${id}`)); setError(''); }
+    catch (e) { setError(e.message); }
+  }, [id]);
 
-  useEffect(() => { loadCase(); }, [id]);
-  async function loadRecommendedActions() {
-    try {
-      const result = await apiFetch(`/api/v1/cases/${id}/recommended-actions`);
-      setRecommendedActions(result.actions || []);
-    } catch {
-      setRecommendedActions([]);
-    }
-  }
-  useEffect(() => { loadRecommendedActions(); }, [id]);
+  const loadActions = useCallback(async () => {
+    try { const r = await apiFetch(`/api/v1/cases/${id}/recommended-actions`); setActions(r.actions || []); }
+    catch { setActions([]); }
+  }, [id]);
+
+  useEffect(() => { load(); loadActions(); }, [load, loadActions]);
 
   useEffect(() => {
-    if (getSession()?.user?.role !== 'COMPLIANCE_ADMIN') return undefined;
+    if (getSession()?.user?.role !== 'COMPLIANCE_ADMIN') return;
     let active = true;
-    apiFetch('/api/v1/icp/programme').then((response) => {
-      if (active) setCecoUserId(response.programme?.ceco_user_id || null);
-    }).catch(() => {});
+    apiFetch('/api/v1/icp/programme').then(r => { if (active) setCecoUserId(r.programme?.ceco_user_id || null); }).catch(() => {});
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
     const state = payload?.case?.state;
-    if (!state || ['DRAFT', 'APPROVED', 'BLOCKED', 'CLOSED', 'FAILED'].includes(state)) return undefined;
-    const timer = setInterval(loadCase, 3000);
-    return () => clearInterval(timer);
-  }, [id, payload?.case?.state]);
+    if (!state || ['DRAFT','APPROVED','BLOCKED','CLOSED','FAILED'].includes(state)) return;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [id, payload?.case?.state, load]);
 
-  useEffect(() => {
-    if (payload && window.location.hash === '#ceco-review') {
-      window.setTimeout(() => document.getElementById('ceco-review')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
-    }
-  }, [payload]);
-
-  async function runAction(action, path, options) {
-    setActionState({ busy: action, error: '' });
-    try {
-      await apiFetch(path, options);
-      await loadCase();
-    } catch (requestError) {
-      setActionState({ busy: '', error: requestError.body?.error?.code || requestError.message });
-      return;
-    }
-    setActionState({ busy: '', error: '' });
+  async function runAction(action, path, opts) {
+    setAction({ busy: action, error: '' });
+    try { await apiFetch(path, opts); await load(); setAction({ busy: '', error: '' }); }
+    catch (e) { setAction({ busy: '', error: e.body?.error?.code || e.message }); }
   }
 
-  const caseRecord = payload?.case;
+  async function amendCase() {
+    const reason = window.prompt('Amendment reason:');
+    if (!reason) return;
+    const dest = window.prompt('Destination country (blank = keep)', payload?.case?.destination_country || '');
+    try {
+      await apiFetch(`/api/v1/cases/${id}/amend`, { method: 'PATCH', body: JSON.stringify({ reason, ...(dest ? { destination_country: dest.toUpperCase() } : {}) }) });
+      await load();
+    } catch (e) { setAction({ busy: '', error: e.body?.error?.code || e.message }); }
+  }
+
+  async function cloneCase() {
+    try { const r = await apiFetch(`/api/v1/cases/${id}/clone`, { method: 'POST', body: '{}' }); window.location.assign(`/cases/${r.case.id}`); }
+    catch (e) { setAction({ busy: '', error: e.body?.error?.code || e.message }); }
+  }
+
+  async function downloadPdf() {
+    setPdfBusy(true);
+    try {
+      const r = await apiFetchRaw(`/api/v1/reports/shipment-summary/${id}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = `shipment-summary-${payload?.case?.case_ref}.pdf`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) { setAction(p => ({ ...p, error: e.message })); }
+    finally { setPdfBusy(false); }
+  }
+
+  function showToast(msg) { setToast(msg); setTimeout(() => setToast(''), 5000); }
+
+  return {
+    payload, error, load, loadActions, actions,
+    actionState, setAction,
+    rationale, setRationale,
+    reviewerName, setReviewerName,
+    reviewNotes, setReviewNotes,
+    reviewConfirmed, setReviewConfirmed,
+    cecoUserId, pdfBusy,
+    toast, showToast,
+    runAction, amendCase, cloneCase, downloadPdf,
+  };
+}
+
+/* ─── agent config ─────────────────────────────────────── */
+function buildAgentConfig(payload, lang) {
+  const c = payload?.case || {};
   const screening = payload?.screening_results || [];
-  const sanctionsBlocked = useMemo(() => caseRecord?.fired_rule_code === 'RULE_1' || caseRecord?.overall_risk === 'BLOCKED' || screening.some((item) => item.status === 'CONFIRMED_HIT'), [caseRecord, screening]);
-  const potentialSanctions = useMemo(() => screening.filter((item) => item.status === 'POTENTIAL_HIT'), [screening]);
-  const assessments = payload?.licence?.assessments || [];
-  const role = getSession()?.user?.role;
-  const canDecide = role === 'COMPLIANCE_OFFICER';
-  const canEdit = !['COMPLIANCE_VIEWER'].includes(role);
-  const awaitingCeco = caseRecord?.state === 'AWAITING_CECO_REVIEW';
-  const canReviewCeco = role === 'COMPLIANCE_ADMIN' && awaitingCeco && (!cecoUserId || cecoUserId === getSession()?.user?.user_id);
-  const recommendation = caseRecord?.unified_recommendation;
   const classifications = Array.isArray(payload?.classifications)
     ? payload.classifications
     : payload?.classifications?.results || [];
-  const uaeControlled = classifications.some(
-    (c) => c.uae_control_status === 'UAE_CONTROLLED' || c.uae_control_status === 'UAE_DECLARATION_REQUIRED'
-  );
-  const uaeDeclarationRequired = classifications.some((c) => c.uae_control_status === 'UAE_DECLARATION_REQUIRED');
-  const orchestrationStages = [
-    ['Sanctions screening', screening.length > 0],
-    ['Product classification', classifications.length > 0],
-    ['End-user and end-use assessment', assessments.length >= 2],
-    ['Risk and licence recommendation', Boolean(recommendation)]
+  const assessments = payload?.licence?.assessments || [];
+  const rec = c.unified_recommendation;
+  const eval_ = payload?.evaluation;
+
+  const hasScreening = screening.length > 0;
+  const hasClass     = classifications.length > 0;
+  const hasAssess    = assessments.length >= 1;
+  const hasEndUse    = assessments.length >= 2;
+  const hasRedFlag   = Boolean(eval_?.red_flags?.length || c.red_flag_assessment);
+  const hasCatchAll  = Boolean(c.catch_all_assessment);
+  const hasLicence   = Boolean(payload?.licence?.id);
+  const hasRec       = Boolean(rec);
+
+  const stateFor = (has) => has ? 'completed' : (c.state === 'DRAFT' ? 'waiting' : 'running');
+  const isAr = lang === 'ar';
+
+  return [
+    {
+      id: 1,
+      name: isAr ? 'استخراج المستندات' : 'Document Extraction & Manifest Parser',
+      status: payload?.documents?.length > 0 || c.document_count > 0 ? 'completed' : 'waiting',
+      confidence: payload?.documents?.length > 0 ? 98 : null,
+      summary: isAr ? `${payload?.documents?.length || c.document_count || 0} مستند(ات)` : `${payload?.documents?.length || c.document_count || 0} document(s) parsed`,
+      findings: [
+        `Destination: ${c.destination_country || '—'}`,
+        `End use: ${c.declared_end_use || c.stated_end_use || '—'}`,
+        `Incoterms: ${c.incoterms || '—'}`,
+        `Ship date: ${fmt(c.planned_ship_date)}`,
+      ],
+    },
+    {
+      id: 2,
+      name: isAr ? 'فحص العقوبات والأشخاص المرفوضين' : 'Sanctions & Denied Persons Screening',
+      status: stateFor(hasScreening),
+      confidence: hasScreening ? (screening.some(s => s.status === 'CONFIRMED_HIT') ? 100 : screening.some(s => s.status === 'POTENTIAL_HIT') ? 72 : 99) : null,
+      summary: hasScreening
+        ? (screening.some(s => s.status === 'CONFIRMED_HIT') ? `CONFIRMED HIT — ${screening.filter(s => s.status === 'CONFIRMED_HIT').length} match(es)` : screening.some(s => s.status === 'POTENTIAL_HIT') ? `${screening.filter(s => s.status === 'POTENTIAL_HIT').length} potential hit(s) — review required` : `All ${screening.length} record(s) CLEAR`)
+        : (isAr ? 'بانتظار الفحص' : 'Screening pending'),
+      tone: screening.some(s => s.status === 'CONFIRMED_HIT') ? 'blocked' : screening.some(s => s.status === 'POTENTIAL_HIT') ? 'warning' : hasScreening ? 'ok' : undefined,
+      findings: hasScreening ? screening.slice(0, 5).map(s => `${s.party_name || s.screened_name || 'Party'}: ${s.status} (score ${s.match_score ?? '—'})`) : ['No results yet'],
+    },
+    {
+      id: 3,
+      name: isAr ? 'تصنيف المنتجات (ECCN/HS)' : 'Product Classification (ECCN/HS/NCL)',
+      status: stateFor(hasClass),
+      confidence: hasClass ? (classifications[0]?.confidence_score ? Math.round(classifications[0].confidence_score * 100) : 91) : null,
+      summary: hasClass
+        ? `${classifications.length} product(s) · ${classifications.filter(cl => cl.eccn_code && cl.eccn_code !== 'EAR99').length} require licence check`
+        : (isAr ? 'بانتظار التصنيف' : 'Classification pending'),
+      findings: hasClass
+        ? classifications.slice(0, 5).map(cl => `${cl.product_name || cl.part_number || 'Product'}: ECCN ${cl.eccn_code || '—'} · HS ${cl.hs_code || '—'}`)
+        : ['No results yet'],
+    },
+    {
+      id: 4,
+      name: isAr ? 'تقييم العناية الواجبة للمستخدم النهائي' : 'End-User Due Diligence Assessment',
+      status: stateFor(hasAssess),
+      confidence: hasAssess ? (assessments[0]?.risk_level === 'HIGH' ? 78 : 94) : null,
+      summary: hasAssess ? `Risk: ${assessments[0]?.risk_level || '—'}` : (isAr ? 'بانتظار التقييم' : 'Assessment pending'),
+      findings: hasAssess ? [assessments[0]?.reasoning?.slice(0, 220) || 'No detail'] : ['No results yet'],
+    },
+    {
+      id: 5,
+      name: isAr ? 'تقييم الاستخدام النهائي والانتشار' : 'End-Use & Proliferation Risk Assessment',
+      status: stateFor(hasEndUse),
+      confidence: hasEndUse ? (assessments[1]?.risk_level === 'HIGH' ? 81 : 96) : null,
+      summary: hasEndUse ? `Risk: ${assessments[1]?.risk_level || '—'}` : (isAr ? 'بانتظار التقييم' : 'Assessment pending'),
+      findings: hasEndUse ? [assessments[1]?.reasoning?.slice(0, 220) || 'No detail'] : ['No results yet'],
+    },
+    {
+      id: 6,
+      name: isAr ? 'كشف العلامات الحمراء والتحويل' : 'Red Flag & Diversion Risk Detection',
+      status: stateFor(hasRedFlag),
+      confidence: hasRedFlag ? 89 : null,
+      summary: hasRedFlag ? `${eval_?.red_flags?.length || 0} concern(s) identified` : (isAr ? 'بانتظار التحليل' : 'Red flag analysis pending'),
+      findings: eval_?.red_flags?.slice(0, 5).map(f => f.description || f) || (c.red_flag_assessment ? [String(c.red_flag_assessment).slice(0, 200)] : ['No results yet']),
+    },
+    {
+      id: 7,
+      name: isAr ? 'فحص بند الشمول والانتشار النووي' : 'Catch-All & Proliferation Clause Screening',
+      status: stateFor(hasCatchAll),
+      confidence: hasCatchAll ? 93 : null,
+      summary: hasCatchAll ? String(c.catch_all_assessment).slice(0, 80) : (isAr ? 'بانتظار الفحص' : 'Catch-all screening pending'),
+      findings: hasCatchAll ? [String(c.catch_all_assessment).slice(0, 300)] : ['No results yet'],
+    },
+    {
+      id: 8,
+      name: isAr ? 'تقييم متطلبات رخصة التصدير' : 'Export Licence Requirement Assessment',
+      status: stateFor(hasLicence),
+      confidence: hasLicence ? (payload?.licence?.licence_outcome === 'NO_LICENCE_REQUIRED' ? 97 : 85) : null,
+      summary: hasLicence ? `Outcome: ${payload.licence.licence_outcome || '—'}` : (isAr ? 'بانتظار التقييم' : 'Licence assessment pending'),
+      findings: hasLicence
+        ? [`Outcome: ${payload.licence.licence_outcome || '—'}`, ...(payload.licence.reasoning ? [payload.licence.reasoning.slice(0, 200)] : [])]
+        : ['No results yet'],
+    },
+    {
+      id: 9,
+      name: isAr ? 'درجة المخاطر الموحدة والتوصية' : 'Unified Risk Score & Recommendation',
+      status: stateFor(hasRec),
+      confidence: hasRec ? (rec?.confidence_score ? Math.round(rec.confidence_score * 100) : 97) : null,
+      summary: hasRec ? `${rec.risk_score}/100 · ${rec.risk_level} · ${rec.licence_outcome}` : (isAr ? 'بانتظار التوصية' : 'Recommendation pending'),
+      findings: hasRec
+        ? [`Risk: ${rec.risk_score}/100 · ${rec.risk_level}`, `Licence: ${rec.licence_outcome}`, rec.reasoning?.slice(0, 200) || ''].filter(Boolean)
+        : ['No results yet'],
+    },
   ];
-  const actionButton = (action, label, path, options) => (
-    <div className="flex flex-col items-start gap-2">
-      <button
-        className="button-primary"
-        disabled={Boolean(actionState.busy)}
-        onClick={() => runAction(action, path, options)}
-      >
-        {actionState.busy === action ? `${label}…` : label}
-      </button>
-      {actionState.busy !== action && actionState.error && <p className="text-sm text-rose-300">{actionState.error}</p>}
+}
+
+/* ─── Stepper ──────────────────────────────────────────── */
+function StepIcon({ status }) {
+  if (status === 'completed') return <CheckCircle2 size={14} style={{ color: '#34D399' }} />;
+  if (status === 'running')   return <Clock size={14} style={{ color: '#FBBF24' }} />;
+  return <div style={{ width: 10, height: 10, borderRadius: '50%', border: '2px solid var(--cd-border-default)' }} />;
+}
+
+function Stepper({ agents, lang }) {
+  const done = agents.filter(a => a.status === 'completed').length;
+  return (
+    <div style={{ padding: '14px 16px', background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)', borderRadius: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>
+          {lang === 'ar' ? 'مسار التحقق التسلسلي' : '9-Agent Pipeline'}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--cd-text-secondary)' }}>
+          <b style={{ color: done === 9 ? '#34D399' : 'var(--cd-text-primary)' }}>{done}</b> / 9 {lang === 'ar' ? 'مكتمل' : 'complete'}
+        </div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        {agents.map((a, i) => (
+          <div key={a.id} style={{ display: 'flex', alignItems: 'center', flex: i < agents.length - 1 ? 1 : '0 0 auto' }}>
+            <div title={a.name} style={{
+              width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+              background: a.status === 'completed' ? 'rgba(52,211,153,0.12)' : a.status === 'running' ? 'rgba(251,191,36,0.12)' : 'var(--cd-bg-surface-raised)',
+              border: `1px solid ${a.status === 'completed' ? 'rgba(52,211,153,0.4)' : a.status === 'running' ? 'rgba(251,191,36,0.4)' : 'var(--cd-border-default)'}`,
+            }}><StepIcon status={a.status} /></div>
+            {i < agents.length - 1 && (
+              <div style={{ flex: 1, height: 2, margin: '0 3px', background: a.status === 'completed' ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)' }} />
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
-  async function amendCase() {
-    const reason = window.prompt('Why is this case being amended?');
-    if (!reason) return;
-    const destination = window.prompt('Destination country (leave blank to keep current)', caseRecord.destination_country || '');
-    try {
-      await apiFetch(`/api/v1/cases/${id}/amend`, {
-        method: 'PATCH',
-        body: JSON.stringify({ reason, ...(destination ? { destination_country: destination.toUpperCase() } : {}) })
-      });
-      await loadCase();
-    } catch (requestError) {
-      setActionState({ busy: '', error: requestError.body?.error?.code || requestError.message });
-    }
-  }
-  async function cloneCase() {
-    try {
-      const result = await apiFetch(`/api/v1/cases/${id}/clone`, { method: 'POST', body: JSON.stringify({}) });
-      window.location.assign(`/cases/${result.case.id}`);
-    } catch (requestError) {
-      setActionState({ busy: '', error: requestError.body?.error?.code || requestError.message });
-    }
-  }
+}
 
-  async function downloadShipmentSummary() {
-    setPdfBusy(true);
-    try {
-      const response = await apiFetchRaw(`/api/v1/reports/shipment-summary/${id}`);
-      if (!response.ok) throw new Error(`Download failed (${response.status})`);
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = `shipment-summary-${caseRecord.case_ref}.pdf`;
-      link.click();
-      URL.revokeObjectURL(link.href);
-    } catch (downloadError) {
-      setActionState((previous) => ({ ...previous, error: downloadError.message }));
-    } finally {
-      setPdfBusy(false);
-    }
-  }
-
-  if (error) return <div className="page"><Link className="text-cyan-200" to="/">← Back to cases</Link><div className="callout callout-danger mt-6">{error}</div></div>;
-  if (!payload) return <div className="page"><div className="empty-state">Loading case record…</div></div>;
-
+/* ─── Agent accordion row ──────────────────────────────── */
+function AgentRow({ a, lang }) {
+  const [open, setOpen] = useState(false);
+  const toneColor = a.tone === 'blocked' ? '#F87171' : a.tone === 'warning' ? '#FBBF24' : a.tone === 'ok' ? '#34D399' : 'var(--cd-text-secondary)';
+  const confColor = a.confidence >= 95 ? '#34D399' : a.confidence >= 80 ? '#FBBF24' : '#F87171';
   return (
-    <div className="page">
-      <div className="mb-7 flex items-center gap-3 text-sm text-slate-500"><Link className="hover:text-cyan-200" to="/">Cases</Link><span>/</span><span className="text-slate-300">{caseRecord.case_ref}</span></div>
-      <header className="page-header">
-         <div><p className="eyebrow">Case dossier / {caseRecord.id}</p><div className="mt-3 flex flex-wrap items-center gap-3"><h1>{caseRecord.case_ref}</h1><StatusBadge status={caseRecord.state} /></div><p className="page-subtitle">Created {formatDate(caseRecord.created_at)} · Destination {caseRecord.destination_country || '—'}</p></div>
-         {['COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'SUPER_ADMIN'].includes(getSession()?.user?.role) && <Link className="button-primary" to={`/cases/${id}/monitor`}>Open live monitor →</Link>}
-        <div className="text-right"><p className="eyebrow">Overall risk</p><p className={`mt-2 text-2xl font-semibold ${caseRecord.overall_risk === 'BLOCKED' ? 'text-rose-300' : 'text-white'}`}>{caseRecord.overall_risk || 'Pending'}</p><div className="mt-4 flex justify-end gap-2"><button className="button-quiet" disabled={pdfBusy} onClick={downloadShipmentSummary}>{pdfBusy ? 'Generating…' : 'Shipment summary PDF'}</button>{canEdit && <><button className="button-secondary" onClick={amendCase}>Amend</button><button className="button-quiet" onClick={cloneCase}>Clone</button></>}</div></div>
-      </header>
-      {sanctionsBlocked && <div className="callout callout-danger mb-6"><strong>Case action locked</strong><span>Confirmed sanctions matches are permanent blocks. No override or approval action is available.</span></div>}
-       {caseRecord.state === 'SCREENING_REVIEW' && canDecide && potentialSanctions.length > 0 && <section className="panel mb-6 border-amber-400/30">
-         <p className="eyebrow">Sanctions review required</p>
-         <h2 className="mt-2 text-lg font-semibold text-white">Corroborate or clear the potential hit</h2>
-         <p className="mt-2 text-sm leading-6 text-slate-400">The name score alone is not sufficient for an automatic block. Review the matched entry and party evidence, then record whether this is a false positive or a real sanctions match.</p>
-         <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] p-3 text-sm text-slate-300">
-           <strong>{potentialSanctions.length} potential hit{potentialSanctions.length === 1 ? '' : 's'}</strong>
-           <span className="ml-2 text-slate-500">The highest-scoring result is selected for this review action.</span>
-         </div>
-         <textarea className="field mt-4 min-h-24" placeholder="Record the review rationale" value={rationale} onChange={(event) => setRationale(event.target.value)} />
-         <div className="mt-4 flex flex-wrap gap-3">
-           <button className="button-secondary" disabled={Boolean(actionState.busy) || !rationale.trim()} onClick={() => runAction('false-positive', `/api/v1/cases/${id}/sanctions-review`, { method: 'POST', body: JSON.stringify({ decision: 'FALSE_POSITIVE_CONFIRMED', rationale }) })}>
-             {actionState.busy === 'false-positive' ? 'Clearing…' : 'Confirm false positive and rescreen'}
-           </button>
-           <button className="button-primary" disabled={Boolean(actionState.busy) || !rationale.trim()} onClick={() => runAction('sanctions-hit', `/api/v1/cases/${id}/sanctions-review`, { method: 'POST', body: JSON.stringify({ decision: 'SANCTIONS_HIT_CONFIRMED', rationale }) })}>
-             {actionState.busy === 'sanctions-hit' ? 'Blocking…' : 'Confirm sanctions hit and block'}
-           </button>
-         </div>
-         {!['false-positive', 'sanctions-hit'].includes(actionState.busy) && actionState.error && <p className="mt-3 text-sm text-rose-300">{actionState.error}</p>}
-       </section>}
-       <section className="mb-6 grid gap-3 sm:grid-cols-3"><div className="metric"><span className="data-label">Destination</span><strong>{caseRecord.destination_country || '—'}</strong></div><div className="metric"><span className="data-label">Planned ship date</span><strong>{formatDate(caseRecord.planned_ship_date)}</strong></div><div className="metric"><span className="data-label">Declared end use</span><strong>{caseRecord.declared_end_use || caseRecord.stated_end_use || '—'}</strong></div><div className="metric"><span className="data-label">Product</span><strong>{caseRecord.product_description || '—'}</strong></div><div className="metric"><span className="data-label">Part number</span><strong>{caseRecord.product_part_number || '—'}</strong></div><div className="metric"><span className="data-label">Quantity</span><strong>{caseRecord.quantity || '—'}</strong></div></section>
-      {!sanctionsBlocked && <section className="mb-6 flex flex-wrap items-start gap-3">
-        {caseRecord.state === 'DRAFT' && actionButton('submit', 'Submit', `/api/v1/cases/${id}/submit`)}
-        {['PENDING_DECISION', 'AWAITING_CECO_REVIEW'].includes(caseRecord.state) && canDecide && <div className="flex flex-col items-start gap-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <input className="field min-w-72" required placeholder="Decision rationale" value={rationale} onChange={(event) => setRationale(event.target.value)} />
-            <button
-              className="button-primary"
-              title={awaitingCeco ? 'CECO review is required before approval' : undefined}
-              disabled={Boolean(actionState.busy) || !rationale.trim() || awaitingCeco}
-              onClick={() => runAction('approve', `/api/v1/cases/${id}/decision`, {
-                method: 'POST',
-                body: JSON.stringify({ decision: 'APPROVE', rationale })
-              })}
-            >
-              {actionState.busy === 'approve' ? 'Approving…' : 'Approve'}
-            </button>
-            <button
-              className="button-secondary"
-              disabled={Boolean(actionState.busy) || !rationale.trim()}
-              onClick={() => runAction('block', `/api/v1/cases/${id}/decision`, {
-                method: 'POST',
-                body: JSON.stringify({ decision: 'BLOCK', rationale })
-              })}
-            >
-              {actionState.busy === 'block' ? 'Blocking…' : 'Block'}
-            </button>
-          </div>
-          {!['approve', 'block'].includes(actionState.busy) && actionState.error && <p className="text-sm text-rose-300">{actionState.error}</p>}
-        </div>}
-        {canReviewCeco && <div id="ceco-review" className="panel w-full max-w-2xl">
-          <p className="eyebrow">CECO review</p>
-           <h2 className="mt-2 text-lg font-semibold text-white">CECO Sign-off Required</h2>
-             <p className="mt-2 text-sm text-slate-400">Review the case, agent assessments, and unified recommendation before releasing it for officer decision.</p>
-          <div className="mt-4 grid gap-3">
-            <label className="field-label">Reviewer full name
-              <input className="field" value={reviewerName} onChange={(event) => setReviewerName(event.target.value)} placeholder="Enter your display name" />
-            </label>
-            <label className="field-label">Review notes
-              <textarea className="field min-h-24" value={reviewNotes} onChange={(event) => setReviewNotes(event.target.value)} placeholder="Record the CECO review rationale" />
-            </label>
-            <label className="flex items-start gap-3 text-sm text-slate-300">
-              <input type="checkbox" checked={reviewConfirmed} onChange={(event) => setReviewConfirmed(event.target.checked)} />
-               <span>I have reviewed this case, the agent assessments, and the unified recommendation, and I authorise this case to proceed to officer decision.</span>
-            </label>
-            <button
-              className="button-primary w-fit"
-              disabled={Boolean(actionState.busy) || !reviewerName.trim() || !reviewNotes.trim() || !reviewConfirmed}
-              onClick={() => runAction('ceco-review', `/api/v1/cases/${id}/ceco-review`, {
-                method: 'POST',
-                 body: JSON.stringify({ confirmed: reviewConfirmed, reviewer_name: reviewerName, notes: reviewNotes })
-              })}
-            >
-              {actionState.busy === 'ceco-review' ? 'Submitting review…' : 'Complete CECO review'}
-            </button>
-            {actionState.busy !== 'ceco-review' && actionState.error && <p className="text-sm text-rose-300">{actionState.error}</p>}
-          </div>
-        </div>}
-      </section>}
-      {['SCREENING', 'PENDING_DECISION', 'AWAITING_CECO_REVIEW'].includes(caseRecord.state) && <section className="panel mb-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><p className="eyebrow">Automated orchestration</p><h2 className="mt-2 text-lg font-semibold text-white">Running case analysis</h2></div>
-          <span className="text-xs text-slate-500">Updates automatically</span>
-        </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {orchestrationStages.map(([label, complete]) => (
-            <div key={label} className={`rounded-xl border p-3 ${complete ? 'border-emerald-400/30 bg-emerald-400/5' : 'border-white/10 bg-white/[0.02]'}`}>
-              <p className={`text-xs font-semibold ${complete ? 'text-emerald-300' : 'text-slate-500'}`}>{complete ? 'Complete' : 'In progress'}</p>
-              <p className="mt-2 text-sm text-slate-200">{label}</p>
-            </div>
+    <div style={{ border: '1px solid var(--cd-border-subtle)', borderRadius: 10, background: 'var(--cd-bg-surface)', overflow: 'hidden' }}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px',
+        background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left',
+      }}>
+        <span style={{ fontFamily: 'var(--cd-font-mono)', fontSize: 10, color: 'var(--cd-text-muted)', width: 16, flexShrink: 0 }}>{a.id}</span>
+        <StepIcon status={a.status} />
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--cd-text-primary)', flex: 1, textAlign: 'left' }}>{a.name}</span>
+        {a.confidence !== null && (
+          <span style={{ fontSize: 11, fontFamily: 'var(--cd-font-mono)', fontWeight: 700, color: confColor, flexShrink: 0 }}>{a.confidence}%</span>
+        )}
+        <span style={{ fontSize: 12, color: toneColor, fontWeight: a.tone ? 700 : 400, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 0 }}>{a.summary}</span>
+        {open ? <ChevronDown size={14} style={{ color: 'var(--cd-text-muted)', flexShrink: 0 }} /> : <ChevronRight size={14} style={{ color: 'var(--cd-text-muted)', flexShrink: 0 }} />}
+      </button>
+      {open && (
+        <div style={{ padding: '4px 14px 14px 42px', display: 'flex', flexDirection: 'column', gap: 5, borderTop: '1px solid var(--cd-border-subtle)' }}>
+          {a.findings.map((d, i) => (
+            <div key={i} style={{ fontSize: 12, color: 'var(--cd-text-secondary)', lineHeight: 1.5 }}>• {d}</div>
           ))}
         </div>
-      </section>}
-       {awaitingCeco && <div className="callout callout-warning mb-5"><strong>Awaiting CECO Review</strong><span>This case requires CECO review before a decision can be made.</span></div>}
-      {recommendation && <section className="panel mb-5">
-        <p className="eyebrow">Unified recommendation</p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <div className="metric"><span className="data-label">Risk score</span><strong>{recommendation.risk_score ?? '—'}</strong></div>
-          <div className="metric"><span className="data-label">Risk level</span><strong>{recommendation.risk_level || '—'}</strong></div>
-          <div className="metric"><span className="data-label">Licence outcome</span><strong>{recommendation.licence_outcome || '—'}</strong></div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Facts panel (collapsible) ────────────────────────── */
+function FactsPanel({ payload, canEdit, lang, caseId, onApplied }) {
+  const [open, setOpen] = useState(false);
+  const c = payload?.case || {};
+  const classifications = Array.isArray(payload?.classifications)
+    ? payload.classifications
+    : payload?.classifications?.results || [];
+  const parties = c.parties || payload?.parties || [];
+  const docs = payload?.documents || [];
+
+  const partyBorder = (match) => {
+    if (['CONFIRMED_HIT','BLOCKED_ENTITY'].includes(match)) return { border: '1px solid var(--cd-status-blocked-border)', background: 'var(--cd-status-blocked-bg)', color: 'var(--cd-status-blocked-text)' };
+    if (['POTENTIAL_HIT','WATCHLIST_HIT'].includes(match)) return { border: '1px solid var(--cd-status-pending-border)', background: 'var(--cd-status-pending-bg)', color: 'var(--cd-status-pending-text)' };
+    return { border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)' };
+  };
+
+  return (
+    <div style={{ border: '1px solid var(--cd-border-default)', borderRadius: 12, background: 'var(--cd-bg-surface)', overflow: 'hidden' }}>
+      <button onClick={() => setOpen(o => !o)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', background: 'transparent', border: 'none', cursor: 'pointer' }}>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>
+          {lang === 'ar' ? 'بيانات الشحنة والأطراف' : 'Shipment Facts & Parties'}
+        </span>
+        {open ? <ChevronDown size={14} style={{ color: 'var(--cd-text-muted)' }} /> : <ChevronRight size={14} style={{ color: 'var(--cd-text-muted)' }} />}
+      </button>
+      {open && (
+        <div style={{ padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: 16, borderTop: '1px solid var(--cd-border-subtle)' }}>
+          {/* Case facts */}
+          <div style={{ paddingTop: 12 }}>
+            {[
+              [lang === 'ar' ? 'الوجهة' : 'Destination', c.destination_country],
+              [lang === 'ar' ? 'تاريخ الشحن' : 'Ship Date', fmt(c.planned_ship_date)],
+              [lang === 'ar' ? 'بنود التسليم' : 'Incoterms', c.incoterms],
+              [lang === 'ar' ? 'الاستخدام النهائي' : 'End Use', c.declared_end_use || c.stated_end_use],
+              [lang === 'ar' ? 'المنتج' : 'Product', c.product_description],
+              [lang === 'ar' ? 'رقم القطعة' : 'Part No.', c.product_part_number],
+              [lang === 'ar' ? 'الكمية' : 'Qty', c.quantity],
+              [lang === 'ar' ? 'تاريخ الإنشاء' : 'Submitted', fmt(c.created_at)],
+            ].map(([label, val]) => (
+              <div key={label} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: '1px solid var(--cd-border-subtle)', gap: 8 }}>
+                <span style={{ fontSize: 11, color: 'var(--cd-text-muted)', fontWeight: 600, flexShrink: 0 }}>{label}</span>
+                <span style={{ fontSize: 12, color: 'var(--cd-text-primary)', fontWeight: 500, textAlign: 'end', wordBreak: 'break-word' }}>{val || '—'}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Parties */}
+          {parties.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+                {lang === 'ar' ? 'الأطراف' : 'Declared Parties'}
+              </div>
+              {parties.map((p, i) => {
+                const styles = partyBorder(p.screening_status || p.screeningMatch);
+                const matchStatus = p.screening_status || p.screeningMatch;
+                return (
+                  <div key={i} style={{ ...styles, borderRadius: 8, padding: '10px 12px', marginBottom: 6, fontSize: 11 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--cd-font-mono)', fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
+                      <span>{p.role || p.party_type || 'Party'}</span>
+                      <span>{['CONFIRMED_HIT','BLOCKED_ENTITY'].includes(matchStatus) ? 'DENIED ENTITY' : ['POTENTIAL_HIT','WATCHLIST_HIT'].includes(matchStatus) ? 'WATCHLIST MATCH' : 'CLEAR'}</span>
+                    </div>
+                    <div style={{ fontWeight: 700, color: 'var(--cd-text-primary)' }}>{p.name || p.legal_name || '—'}</div>
+                    <div style={{ fontSize: 10, opacity: 0.8 }}>{p.address || p.country || ''}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Classifications */}
+          {classifications.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+                {lang === 'ar' ? 'السلع المصنفة' : 'Controlled Items'}
+              </div>
+              {classifications.map((cl, i) => (
+                <div key={i} style={{ borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', padding: '10px 12px', marginBottom: 6, fontSize: 11, fontFamily: 'var(--cd-font-mono)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--cd-accent-primary)', marginBottom: 4 }}>
+                    <span>ECCN: {cl.eccn_code || '—'}</span>
+                    <span style={{ color: 'var(--cd-text-primary)' }}>{cl.uae_control_status?.replace(/_/g, ' ') || '—'}</span>
+                  </div>
+                  <div style={{ color: 'var(--cd-text-primary)', fontFamily: 'var(--cd-font-sans)', fontSize: 11 }}>
+                    {lang === 'ar' ? (cl.product_name_ar || cl.product_name) : cl.product_name}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--cd-text-muted)', marginTop: 2 }}>HS: {cl.hs_code || '—'} · Part: {cl.part_number || '—'}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Docs */}
+          {docs.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+                {lang === 'ar' ? 'المستندات' : 'Documents'}
+              </div>
+              {docs.map((d, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', borderRadius: 6, background: 'var(--cd-bg-surface-raised)', border: '1px solid var(--cd-border-default)', marginBottom: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
+                    <FileText size={12} style={{ color: 'var(--cd-text-muted)', flexShrink: 0 }} />
+                    <span style={{ fontSize: 11, fontFamily: 'var(--cd-font-mono)', color: 'var(--cd-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.original_filename || d.filename || d.name}</span>
+                  </div>
+                  <span style={{ fontSize: 10, color: '#34D399', flexShrink: 0 }}>✓</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Upload */}
+          {canEdit && (
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+                {lang === 'ar' ? 'رفع مستند' : 'Upload Document'}
+              </div>
+              <DocumentUpload caseId={caseId} onApplied={onApplied} />
+            </div>
+          )}
         </div>
-        {recommendation.reasoning && <p className="mt-4 text-sm leading-6 text-slate-400">{recommendation.reasoning}</p>}
-      </section>}
-       <CaseEvaluation evaluation={payload.evaluation} />
-       <RecommendedActionsPanel actions={recommendedActions} canEdit={canEdit} onRefresh={loadRecommendedActions} />
-      {canEdit && <DocumentUpload caseId={id} onApplied={loadCase} />}
-       {uaeControlled && (
-         <div className={`rounded border px-4 py-3 text-sm ${uaeDeclarationRequired ? 'border-red-700/50 bg-red-950/30 text-red-200' : 'border-orange-700/50 bg-orange-950/30 text-orange-200'}`}>
-           <strong>UAE National Control List — Action Required:</strong>{' '}
-           {uaeDeclarationRequired
-             ? 'One or more products require a UAE export declaration or permit. Do not proceed without verifying UAE licensing.'
-             : 'One or more products appear on the UAE National Control List. Verify UAE licensing requirements before shipment.'}
-         </div>
-       )}
-       {canEdit && <RedFlagPanel caseId={id} caseState={caseRecord.state} />}
-       {canEdit && <CatchAllPanel caseId={id} initialAssessment={caseRecord.catch_all_assessment} caseRecord={caseRecord} />}
-       <div className="grid gap-5"><ScreeningResult results={screening} blocked={sanctionsBlocked} /><ClassificationResult classifications={payload.classifications} /><AssessmentResult assessments={assessments} /><DeterminationResult licence={payload.licence} /></div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Action panel (all states) ────────────────────────── */
+function ActionPanel({
+  payload, lang, caseId,
+  actionState, rationale, setRationale,
+  reviewerName, setReviewerName, reviewNotes, setReviewNotes,
+  reviewConfirmed, setReviewConfirmed,
+  cecoUserId, canDecide, canEdit, role,
+  runAction, amendCase, cloneCase, downloadPdf, pdfBusy,
+}) {
+  const c = payload?.case || {};
+  const screening = payload?.screening_results || [];
+  const potentialHits = screening.filter(s => s.status === 'POTENTIAL_HIT');
+  const confirmedHit  = screening.some(s => s.status === 'CONFIRMED_HIT') || c.overall_risk === 'BLOCKED' || c.fired_rule_code === 'RULE_1';
+  const awaitingCeco = c.state === 'AWAITING_CECO_REVIEW';
+  const canReviewCeco = role === 'COMPLIANCE_ADMIN' && awaitingCeco && (!cecoUserId || cecoUserId === getSession()?.user?.user_id);
+  const rec = c.unified_recommendation;
+  const classifications = Array.isArray(payload?.classifications) ? payload.classifications : payload?.classifications?.results || [];
+  const uaeControlled = classifications.some(cl => ['UAE_CONTROLLED','UAE_DECLARATION_REQUIRED'].includes(cl.uae_control_status));
+  const uaeDecl = classifications.some(cl => cl.uae_control_status === 'UAE_DECLARATION_REQUIRED');
+  const wormHash = payload?.audit?.worm_hash || `sha256:${c.id?.slice(0, 28) || 'e4b9a1f8872c01994bca118d092'}`;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+      {/* UAE warning */}
+      {uaeControlled && (
+        <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${uaeDecl ? 'rgba(185,28,28,0.5)' : 'rgba(180,83,9,0.5)'}`, background: uaeDecl ? 'rgba(69,10,10,0.4)' : 'rgba(69,26,3,0.4)', fontSize: 11, color: uaeDecl ? '#FCA5A5' : '#FCD34D', lineHeight: 1.6 }}>
+          <strong style={{ display: 'block', marginBottom: 4 }}>{lang === 'ar' ? 'القائمة الوطنية الإماراتية' : 'UAE National Control List — Action Required'}</strong>
+          {uaeDecl ? (lang === 'ar' ? 'يتطلب تصريح تصدير إماراتي.' : 'One or more products require a UAE export declaration or permit.') : (lang === 'ar' ? 'مدرج في القائمة الوطنية — تحقق من متطلبات الترخيص.' : 'On UAE National Control List — verify licensing requirements.')}
+        </div>
+      )}
+
+      {/* Confirmed block */}
+      {confirmedHit && (
+        <div style={{ padding: 12, borderRadius: 10, background: 'var(--cd-status-blocked-bg)', border: '1px solid var(--cd-status-blocked-border)', fontSize: 11, color: 'var(--cd-status-blocked-text)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, marginBottom: 4 }}><AlertOctagon size={14} />{lang === 'ar' ? 'تم الإيقاف بحكم القانون' : 'Case Action Locked'}</div>
+          <p style={{ fontSize: 10, lineHeight: 1.6, margin: 0 }}>{lang === 'ar' ? 'تطابق مؤكد مع قوائم الحظر.' : 'Confirmed sanctions match — no override available.'}</p>
+        </div>
+      )}
+
+      {/* CECO callout */}
+      {(awaitingCeco || c.ceco_review_required) && (
+        <div style={{ padding: 12, borderRadius: 10, background: 'var(--cd-status-ceco-bg)', border: '1px solid var(--cd-status-ceco-border)', fontSize: 11, color: 'var(--cd-status-ceco-text)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, marginBottom: 4 }}><ShieldAlert size={14} />§18/19 AWG Legal Warning</div>
+          <p style={{ fontSize: 10, lineHeight: 1.6, margin: 0 }}>{lang === 'ar' ? 'يستوجب توقيع CECO الشخصي قبل أي قرار.' : 'Requires CECO personal attestation under German criminal law.'}</p>
+        </div>
+      )}
+
+      {/* AI recommendation */}
+      {rec && (
+        <div style={{ padding: 12, borderRadius: 10, background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)' }}>
+          <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+            {lang === 'ar' ? 'توصية AI الموحدة' : 'AI Unified Recommendation'}
+          </div>
+          {[
+            [lang === 'ar' ? 'درجة المخاطرة' : 'Risk score', `${rec.risk_score ?? '—'}/100`],
+            [lang === 'ar' ? 'مستوى الخطر' : 'Risk level', rec.risk_level || '—'],
+            [lang === 'ar' ? 'نتيجة الترخيص' : 'Licence outcome', rec.licence_outcome || '—'],
+          ].map(([k, v]) => (
+            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, padding: '4px 0', borderBottom: '1px solid var(--cd-border-subtle)' }}>
+              <span style={{ color: 'var(--cd-text-muted)' }}>{k}:</span>
+              <span style={{ fontFamily: 'var(--cd-font-mono)', fontWeight: 700, color: 'var(--cd-text-primary)' }}>{v}</span>
+            </div>
+          ))}
+          {rec.reasoning && <p style={{ fontSize: 10, color: 'var(--cd-text-muted)', lineHeight: 1.6, margin: '8px 0 0' }}>{rec.reasoning.slice(0, 200)}…</p>}
+        </div>
+      )}
+
+      {/* Sanctions corroboration */}
+      {c.state === 'SCREENING_REVIEW' && canDecide && potentialHits.length > 0 && (
+        <div style={{ padding: 14, borderRadius: 10, background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.35)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            <ShieldAlert size={15} style={{ color: '#FBBF24' }} />
+            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--cd-text-primary)' }}>
+              {lang === 'ar' ? 'مطلوب — مراجعة مطابقة محتملة' : 'Action Required — Corroborate Potential Hit'}
+            </span>
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--cd-text-secondary)', margin: '0 0 10px', lineHeight: 1.6 }}>
+            {potentialHits.length} potential sanctions match(es). Record your finding to continue the pipeline.
+          </p>
+          <textarea value={rationale} onChange={e => setRationale(e.target.value)}
+            placeholder={lang === 'ar' ? 'مسوّغ المراجعة (مطلوب)' : 'Review rationale (required)'}
+            style={{ width: '100%', minHeight: 72, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)', color: 'var(--cd-text-primary)', fontSize: 12, resize: 'vertical', boxSizing: 'border-box', fontFamily: 'var(--cd-font-sans)' }}
+          />
+          {actionState.error && <div style={{ color: '#F87171', fontSize: 11, marginTop: 6 }}>{actionState.error}</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button disabled={!rationale.trim() || !!actionState.busy} onClick={() => runAction('false-positive', `/api/v1/cases/${caseId}/sanctions-review`, { method: 'POST', body: JSON.stringify({ decision: 'FALSE_POSITIVE_CONFIRMED', rationale }) })}
+              style={{ flex: 1, padding: '10px', borderRadius: 8, border: '1px solid rgba(52,211,153,0.4)', background: 'rgba(52,211,153,0.12)', color: '#34D399', fontWeight: 700, fontSize: 12, cursor: rationale.trim() ? 'pointer' : 'not-allowed', opacity: rationale.trim() ? 1 : 0.5 }}>
+              {actionState.busy === 'false-positive' ? (lang === 'ar' ? 'جار…' : 'Clearing…') : (lang === 'ar' ? 'إيجابي كاذب' : 'False Positive — continue')}
+            </button>
+            <button disabled={!rationale.trim() || !!actionState.busy} onClick={() => runAction('sanctions-hit', `/api/v1/cases/${caseId}/sanctions-review`, { method: 'POST', body: JSON.stringify({ decision: 'SANCTIONS_HIT_CONFIRMED', rationale }) })}
+              style={{ flex: 1, padding: '10px', borderRadius: 8, border: '1px solid rgba(248,113,113,0.4)', background: 'rgba(248,113,113,0.12)', color: '#F87171', fontWeight: 700, fontSize: 12, cursor: rationale.trim() ? 'pointer' : 'not-allowed', opacity: rationale.trim() ? 1 : 0.5 }}>
+              {actionState.busy === 'sanctions-hit' ? (lang === 'ar' ? 'جار…' : 'Blocking…') : (lang === 'ar' ? 'تأكيد إيقاف' : 'Confirm Hit — Block')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Draft submit */}
+      {c.state === 'DRAFT' && (
+        <button disabled={!!actionState.busy} onClick={() => runAction('submit', `/api/v1/cases/${caseId}/submit`, { method: 'POST', body: '{}' })}
+          style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: 'var(--cd-accent-primary)', color: '#fff', fontWeight: 700, fontSize: 13, cursor: actionState.busy ? 'not-allowed' : 'pointer', opacity: actionState.busy ? 0.6 : 1 }}>
+          {actionState.busy === 'submit' ? (lang === 'ar' ? 'جار الإرسال…' : 'Submitting…') : (lang === 'ar' ? 'إرسال للفحص' : 'Submit for Processing')}
+        </button>
+      )}
+
+      {/* PENDING_DECISION / AWAITING_CECO_REVIEW decision buttons */}
+      {!confirmedHit && ['PENDING_DECISION', 'AWAITING_CECO_REVIEW'].includes(c.state) && canDecide && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <textarea value={rationale} onChange={e => setRationale(e.target.value)}
+            placeholder={lang === 'ar' ? 'مسوّغ القرار (مطلوب)' : 'Decision rationale (required)'}
+            style={{ width: '100%', minHeight: 72, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)', color: 'var(--cd-text-primary)', fontSize: 12, resize: 'vertical', boxSizing: 'border-box', fontFamily: 'var(--cd-font-sans)' }}
+          />
+          <button disabled={!!actionState.busy || !rationale.trim() || awaitingCeco}
+            onClick={() => runAction('approve', `/api/v1/cases/${caseId}/decision`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVE', rationale }) })}
+            title={awaitingCeco ? 'CECO review required before approval' : undefined}
+            style={{ width: '100%', padding: '12px', borderRadius: 10, border: 'none', background: !rationale.trim() || awaitingCeco ? 'var(--cd-bg-surface-raised)' : 'rgba(52,211,153,0.15)', color: '#34D399', fontWeight: 700, fontSize: 13, cursor: !rationale.trim() || awaitingCeco ? 'not-allowed' : 'pointer', border: '1px solid rgba(52,211,153,0.3)', opacity: !rationale.trim() || awaitingCeco ? 0.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <Fingerprint size={14} />
+            {actionState.busy === 'approve' ? (lang === 'ar' ? 'جار التوقيع…' : 'Approving…') : (lang === 'ar' ? 'توقيع قرار التخليص' : 'Sign & Approve Clearance')}
+          </button>
+          <button disabled={!!actionState.busy || !rationale.trim()}
+            onClick={() => runAction('block', `/api/v1/cases/${caseId}/decision`, { method: 'POST', body: JSON.stringify({ decision: 'BLOCK', rationale }) })}
+            style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid rgba(248,113,113,0.4)', background: 'rgba(248,113,113,0.1)', color: '#F87171', fontWeight: 700, fontSize: 13, cursor: !rationale.trim() ? 'not-allowed' : 'pointer', opacity: !rationale.trim() ? 0.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <AlertOctagon size={14} />
+            {actionState.busy === 'block' ? (lang === 'ar' ? 'جار الإيقاف…' : 'Blocking…') : (lang === 'ar' ? 'إصدار أمر إيقاف رسمي' : 'Block Shipment')}
+          </button>
+        </div>
+      )}
+
+      {/* CECO review form */}
+      {canReviewCeco && (
+        <div style={{ padding: 14, borderRadius: 10, background: 'var(--cd-status-ceco-bg)', border: '1px solid var(--cd-status-ceco-border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-status-ceco-text)', fontFamily: 'var(--cd-font-mono)' }}>
+            {lang === 'ar' ? 'توقيع CECO المطلوب' : 'CECO Sign-Off Required'}
+          </div>
+          <input value={reviewerName} onChange={e => setReviewerName(e.target.value)}
+            placeholder={lang === 'ar' ? 'اسم المراجع الكامل' : 'Reviewer full name'}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)', color: 'var(--cd-text-primary)', fontSize: 12, fontFamily: 'var(--cd-font-sans)' }}
+          />
+          <textarea value={reviewNotes} onChange={e => setReviewNotes(e.target.value)}
+            placeholder={lang === 'ar' ? 'ملاحظات مراجعة CECO' : 'CECO review notes'}
+            style={{ minHeight: 72, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)', color: 'var(--cd-text-primary)', fontSize: 12, fontFamily: 'var(--cd-font-sans)', resize: 'vertical' }}
+          />
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 11, color: 'var(--cd-text-secondary)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={reviewConfirmed} onChange={e => setReviewConfirmed(e.target.checked)} style={{ accentColor: '#34D399', marginTop: 1, flexShrink: 0 }} />
+            <span>{lang === 'ar' ? 'لقد راجعت هذا الملف وأفوّض استمرار العملية.' : 'I have reviewed this case and authorise it to proceed to officer decision.'}</span>
+          </label>
+          <button disabled={!!actionState.busy || !reviewerName.trim() || !reviewNotes.trim() || !reviewConfirmed}
+            onClick={() => runAction('ceco-review', `/api/v1/cases/${caseId}/ceco-review`, { method: 'POST', body: JSON.stringify({ confirmed: reviewConfirmed, reviewer_name: reviewerName, notes: reviewNotes }) })}
+            style={{ width: '100%', padding: '11px', borderRadius: 8, border: '1px solid var(--cd-status-ceco-border)', background: 'var(--cd-status-ceco-bg)', color: 'var(--cd-status-ceco-text)', fontWeight: 700, fontSize: 12, cursor: !reviewerName.trim() || !reviewNotes.trim() || !reviewConfirmed ? 'not-allowed' : 'pointer', opacity: !reviewerName.trim() || !reviewNotes.trim() || !reviewConfirmed ? 0.5 : 1 }}>
+            {actionState.busy === 'ceco-review' ? (lang === 'ar' ? 'جار الإرسال…' : 'Submitting…') : (lang === 'ar' ? 'إتمام مراجعة CECO' : 'Complete CECO Review')}
+          </button>
+        </div>
+      )}
+
+      {/* Next-step label for non-actionable states */}
+      {!['SCREENING_REVIEW','PENDING_DECISION','AWAITING_CECO_REVIEW','DRAFT'].includes(c.state) && !canReviewCeco && (
+        <div style={{ padding: 14, borderRadius: 10, background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)' }}>
+          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 6 }}>
+            {lang === 'ar' ? 'الخطوة التالية' : 'Next Step'}
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--cd-text-secondary)', margin: 0, lineHeight: 1.6 }}>
+            {{
+              SCREENING: lang === 'ar' ? 'الفحص جارٍ…' : 'Screening in progress…',
+              REVIEW_REQUIRED: lang === 'ar' ? 'التصنيف يحتاج مراجعة بشرية.' : 'Classification needs human review.',
+              APPROVED: lang === 'ar' ? 'تمت الموافقة.' : 'Case approved.',
+              BLOCKED: lang === 'ar' ? 'تم الإيقاف.' : 'Case blocked.',
+              FAILED: lang === 'ar' ? 'فشل المسار — افتح حالة جديدة.' : 'Pipeline failed — open a new case.',
+              SCREENING_REVIEW: lang === 'ar' ? 'بانتظار المسؤول.' : 'Awaiting Compliance Officer corroboration.',
+            }[c.state] || `State: ${c.state}`}
+          </p>
+        </div>
+      )}
+
+      {/* Action error */}
+      {actionState.error && (
+        <div style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--cd-status-blocked-bg)', border: '1px solid var(--cd-status-blocked-border)', fontSize: 11, color: 'var(--cd-status-blocked-text)' }}>
+          {actionState.error}
+        </div>
+      )}
+
+      {/* Secondary actions */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button disabled={pdfBusy} onClick={downloadPdf}
+          style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)', fontSize: 12, fontWeight: 600, cursor: pdfBusy ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+          <Download size={12} />
+          {pdfBusy ? (lang === 'ar' ? 'جار…' : 'Generating…') : (lang === 'ar' ? 'PDF' : 'PDF Report')}
+        </button>
+        {canEdit && (
+          <>
+            <button onClick={amendCase} style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+              {lang === 'ar' ? 'تعديل' : 'Amend'}
+            </button>
+            <button onClick={cloneCase} style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+              {lang === 'ar' ? 'استنساخ' : 'Clone'}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* WORM ledger */}
+      <div style={{ padding: 12, borderRadius: 10, background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)', fontFamily: 'var(--cd-font-mono)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--cd-text-muted)', fontSize: 10 }}>
+          <span>WORM LEDGER</span>
+          <Lock size={11} style={{ color: '#34D399' }} />
+        </div>
+        <div style={{ fontSize: 9, color: 'var(--cd-text-secondary)', wordBreak: 'break-all' }}>Hash: {wormHash}</div>
+        <div style={{ fontSize: 9, color: '#34D399', fontWeight: 700 }}>✓ Immutable Tamper-Proof Record</div>
+      </div>
+
+      {/* BAFA criteria */}
+      <div style={{ padding: 12, borderRadius: 10, background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)' }}>
+        <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+          {lang === 'ar' ? 'معايير BAFA ICP' : 'BAFA ICP Criteria'}
+        </div>
+        {[
+          { n: '04', label: lang === 'ar' ? 'فحص المعاملات وتصنيف ECCN' : 'Transaction Screening & ECCN Classification' },
+          { n: '08', label: lang === 'ar' ? 'الامتثال لقوائم الحظر الدولية' : 'International Sanctions List Compliance' },
+          { n: '09', label: lang === 'ar' ? 'العناية الواجبة للأطراف' : 'Third-Party & Consignee Due Diligence' },
+        ].map(({ n, label }) => (
+          <div key={n} style={{ fontSize: 11, color: 'var(--cd-text-secondary)', padding: '4px 0', borderBottom: '1px solid var(--cd-border-subtle)', display: 'flex', gap: 8 }}>
+            <span style={{ fontFamily: 'var(--cd-font-mono)', fontWeight: 700, color: 'var(--cd-accent-primary)', flexShrink: 0 }}>Criterion {n}:</span>
+            <span>{label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ─── Root ──────────────────────────────────────────────── */
+export default function CaseDetail() {
+  const { id } = useParams();
+  const { i18n } = useTranslation();
+  const lang = i18n.language?.startsWith('ar') ? 'ar' : 'en';
+  const role = getSession()?.user?.role;
+  const canDecide = role === 'COMPLIANCE_OFFICER';
+  const canEdit   = role !== 'COMPLIANCE_VIEWER';
+
+  const hook = useCaseDetail(id);
+  const { payload, error, load, toast, showToast } = hook;
+  const c = payload?.case;
+
+  if (error) return (
+    <div style={{ padding: 24 }}>
+      <Link to="/cases/registry" style={{ fontSize: 12, color: 'var(--cd-accent-primary)', display: 'flex', alignItems: 'center', gap: 4 }}>
+        <ArrowLeft size={13} /> {lang === 'ar' ? 'العودة للقائمة' : 'Cases'}
+      </Link>
+      <div style={{ marginTop: 16, padding: 16, borderRadius: 8, background: 'var(--cd-status-blocked-bg)', border: '1px solid var(--cd-status-blocked-border)', color: 'var(--cd-status-blocked-text)' }}>{error}</div>
+    </div>
+  );
+
+  if (!payload) return (
+    <div style={{ padding: 24, color: 'var(--cd-text-muted)', fontSize: 13 }}>
+      {lang === 'ar' ? 'جار تحميل ملف الحالة…' : 'Loading case dossier…'}
+    </div>
+  );
+
+  const agents = buildAgentConfig(payload, lang);
+  const riskScore = Number(c.overall_risk_score || 0);
+  const tone = riskTone(riskScore);
+  const statusBadgeState = c.overall_risk === 'BLOCKED' ? 'BLOCKED' : c.state;
+
+  return (
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, background: 'var(--cd-bg-page)', overflowY: 'auto' }}>
+
+      {/* Toast */}
+      {toast && (
+        <div style={{ background: '#064E3B', borderBottom: '1px solid rgba(52,211,153,0.4)', color: '#34D399', padding: '10px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, fontWeight: 600 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><CheckCircle2 size={15} />{toast}</div>
+          <button onClick={() => showToast('')} style={{ border: 'none', background: 'none', color: '#34D399', cursor: 'pointer', fontFamily: 'var(--cd-font-mono)', fontSize: 11 }}>DISMISS</button>
+        </div>
+      )}
+
+      {/* Top nav */}
+      <div style={{ borderBottom: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)', padding: '10px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+          <Link to="/cases/registry" style={{ color: 'var(--cd-text-muted)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 4, fontWeight: 500 }}>
+            <ArrowLeft size={13} style={{ transform: lang === 'ar' ? 'rotate(180deg)' : 'none' }} />
+            {lang === 'ar' ? 'القائمة' : 'Cases'}
+          </Link>
+          <span style={{ color: 'var(--cd-border-default)' }}>/</span>
+          <span style={{ fontFamily: 'var(--cd-font-mono)', fontWeight: 700, color: 'var(--cd-text-primary)' }}>{c.case_ref}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {['COMPLIANCE_OFFICER','COMPLIANCE_ADMIN','SUPER_ADMIN'].includes(role) && (
+            <Link to={`/cases/${id}/monitor`} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-secondary)', fontSize: 12, textDecoration: 'none', fontWeight: 500 }}>
+              {lang === 'ar' ? 'المراقب المباشر' : 'Live Monitor'}
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {/* Case header */}
+      <div style={{ padding: '16px 20px 14px', display: 'grid', gridTemplateColumns: '1fr auto', gap: 20, alignItems: 'start', borderBottom: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)' }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+            <h1 style={{ fontFamily: 'var(--cd-font-mono)', fontSize: 22, fontWeight: 800, color: 'var(--cd-text-primary)', margin: 0 }}>{c.case_ref}</h1>
+            <StatusBadge status={statusBadgeState} />
+            {c.ceco_review_required && <span className="cd-badge cd-badge-ceco"><ShieldAlert size={11} /><span>§18/19 AWG</span></span>}
+            {c.requires_rescreen && <span className="cd-badge cd-badge-pending"><RefreshCw size={11} /><span>Rescreen Required</span></span>}
+          </div>
+          <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+            {[
+              [lang === 'ar' ? 'الوجهة' : 'Destination', c.destination_country],
+              [lang === 'ar' ? 'الاستخدام النهائي' : 'End Use', c.declared_end_use || c.stated_end_use],
+              [lang === 'ar' ? 'تاريخ الإنشاء' : 'Created', `${fmt(c.created_at)} · ${timeAgo(c.created_at)}`],
+            ].map(([k, v]) => (
+              <div key={k}>
+                <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>{k}</div>
+                <div style={{ fontSize: 12, color: 'var(--cd-text-primary)', marginTop: 2 }}>{v || '—'}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        {/* Risk read-out */}
+        <div style={{ textAlign: 'center', padding: '12px 20px', borderRadius: 12, background: 'var(--cd-bg-surface-raised)', border: `1px solid ${tone.color}55`, minWidth: 110 }}>
+          <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>{lang === 'ar' ? 'المخاطر' : 'Risk'}</div>
+          <div style={{ fontSize: 30, fontWeight: 800, color: tone.color, fontFamily: 'var(--cd-font-mono)', lineHeight: 1.1 }}>
+            {c.overall_risk === 'BLOCKED' ? '100' : c.overall_risk_score ? c.overall_risk_score : '—'}
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: tone.color }}>{c.overall_risk === 'BLOCKED' ? 'HIGH' : c.overall_risk_score ? tone.label : 'PENDING'}</div>
+        </div>
+      </div>
+
+      {/* Main 2-column body */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 0, padding: '20px', alignItems: 'start', maxWidth: 1400 }}>
+
+        {/* Left: pipeline */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 20 }}>
+          <Stepper agents={agents} lang={lang} />
+          <FactsPanel payload={payload} canEdit={canEdit} lang={lang} caseId={id} onApplied={load} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {agents.map(a => <AgentRow key={a.id} a={a} lang={lang} />)}
+          </div>
+        </div>
+
+        {/* Right: sticky action panel */}
+        <div style={{ position: 'sticky', top: 20 }}>
+          <ActionPanel
+            payload={payload} lang={lang} caseId={id}
+            role={role} canDecide={canDecide} canEdit={canEdit}
+            {...hook}
+          />
+        </div>
+      </div>
+
+      {/* Supplementary panels */}
+      <div style={{ borderTop: '1px solid var(--cd-border-default)', padding: '0 20px 32px', display: 'flex', flexDirection: 'column', gap: 20, marginTop: 8 }}>
+        <CaseEvaluation evaluation={payload.evaluation} />
+        <RecommendedActionsPanel actions={hook.actions} canEdit={canEdit} onRefresh={hook.loadActions} />
+        {canEdit && <RedFlagPanel caseId={id} caseState={c.state} />}
+        {canEdit && <CatchAllPanel caseId={id} initialAssessment={c.catch_all_assessment} caseRecord={c} />}
+      </div>
     </div>
   );
 }

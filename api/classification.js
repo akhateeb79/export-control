@@ -5,7 +5,7 @@ const { writeAudit } = require('./audit');
 const { beginTenantTransaction, uuidV7 } = require('./db');
 const { ApiError } = require('./errors');
 const { assertPermittedLanguage } = require('./output-language');
-const { callAIAgent } = require('./services/aiClient');
+const { callAIAgent, extractJson } = require('./services/aiClient');
 const { screenAgainstUaeList } = require('../src/services/uaeControlListService');
 
 const TERMINAL_STATUSES = new Set([
@@ -117,7 +117,7 @@ async function invokeAnthropic(config, agent, input, modelClient) {
     config
   });
   try {
-    return JSON.parse(response.text);
+    return extractJson(response.text);
   } catch {
     throw providerError('MODEL_OUTPUT_INVALID', 'Model output was not valid JSON');
   }
@@ -505,15 +505,19 @@ function createClassificationService({ pool, config, modelClient }) {
         }
 
         const reasoningAgent = await publishedAgent(client, 'CLASSIFIER_REASONING');
+        // Cap candidate count and truncate long control-list text so the reasoning
+        // prompt stays within model token limits (free-tier Groq TPM ~8k).
+        const REASONING_MAX_CANDIDATES = Number(process.env.CLASSIFIER_MAX_CANDIDATES || 5);
+        const REASONING_TEXT_CAP = Number(process.env.CLASSIFIER_CANDIDATE_TEXT_CAP || 450);
         const reasoningInput = {
           product: extractionInput,
           extracted_attributes: extraction,
-          candidates: candidates.map((candidate) => ({
+          candidates: candidates.slice(0, REASONING_MAX_CANDIDATES).map((candidate) => ({
             eccn: candidate.eccn,
-            heading: candidate.heading,
-            full_text: candidate.full_text,
-            reasons_for_control: candidate.reasons_for_control,
-            parameters: candidate.parameters
+            heading: String(candidate.heading || '').slice(0, 200),
+            full_text: String(candidate.full_text || '').slice(0, REASONING_TEXT_CAP),
+            reasons_for_control: String(candidate.reasons_for_control || '').slice(0, 150),
+            parameters: Array.isArray(candidate.parameters) ? candidate.parameters.slice(0, 8) : candidate.parameters
           }))
         };
         activeStage = 'REASONING';
