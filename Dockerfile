@@ -11,10 +11,10 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
+# Copy everything except what's in .dockerignore
+COPY . .
+# Overlay the built frontend
 COPY --from=client-build /app/client/dist ./client/dist
-COPY api ./api
-COPY src ./src
-COPY services ./services
 
 ENV NODE_ENV=production
 ENV PORT=3000
