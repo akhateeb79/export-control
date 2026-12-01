@@ -1,0 +1,7 @@
+.env
+node_modules/
+client/dist/
+client-backup/
+test-results/
+services/matching/__pycache__/
+*.log
