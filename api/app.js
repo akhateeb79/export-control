@@ -85,6 +85,11 @@ function createApp(overrides = {}) {
     modelClient: overrides.modelClient
   }));
   app.use('/api/v1/reports', reportsRouter({ middleware, pool }));
+  if (process.env.NODE_ENV === 'production') {
+    const distPath = require('path').join(__dirname, '../client/dist');
+    app.use(require('express').static(distPath));
+    app.get('/{*path}', (req, res) => res.sendFile(require('path').join(distPath, 'index.html')));
+  }
   app.use((request, response, next) => next(new ApiError(404, 'NOT_FOUND')));
   app.use(errorMiddleware);
   app.locals.pool = pool;

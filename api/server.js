@@ -66,13 +66,6 @@ if (process.env.SCHEDULERS_ENABLED === 'false') {
     process.stderr.write(`RETENTION_CHECK scheduler failed to start: ${error.message}\n`);
   });
 }
-// In production, serve the React SPA from the same process
-if (process.env.NODE_ENV === 'production') {
-  const distPath = path.join(__dirname, '../client/dist');
-  app.use(require('express').static(distPath));
-  app.get('/{*path}', (req, res) => res.sendFile(path.join(distPath, 'index.html')));
-}
-
 app.listen(port, '0.0.0.0', () => {
   process.stdout.write(`Export-control API listening on ${port}\n`);
 });
