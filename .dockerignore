@@ -1,0 +1,20 @@
+# flyctl launch added from .gitignore
+**/.env
+**/node_modules
+**/client/dist
+**/client-backup
+**/test-results
+**/services/matching/__pycache__
+**/*.log
+
+# flyctl launch added from setup/control-desk-gemini/.gitignore
+setup/control-desk-gemini/**/node_modules
+setup/control-desk-gemini/**/build
+setup/control-desk-gemini/**/dist
+setup/control-desk-gemini/**/coverage
+setup/control-desk-gemini/**/.DS_Store
+setup/control-desk-gemini/**/*.log
+setup/control-desk-gemini/**/.env*
+!setup/control-desk-gemini/**/.env.example
+fly.toml
+.git

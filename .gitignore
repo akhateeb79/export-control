@@ -5,3 +5,6 @@ client-backup/
 test-results/
 services/matching/__pycache__/
 *.log
+"D:\\npm-cache/"
+install-fly.ps1
+tests/e2e/results/

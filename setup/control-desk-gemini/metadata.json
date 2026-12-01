@@ -1,0 +1,6 @@
+{
+  "name": "Control Desk",
+  "description": "Export Control & Trade Compliance Operating System for Gulf re-export enterprises and regulatory officers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

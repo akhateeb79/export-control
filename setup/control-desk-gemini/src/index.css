@@ -1,0 +1,378 @@
+@import "tailwindcss";
+
+:root {
+  /* Surface & Background Hierarchy (Dark default: Bloomberg/Regulatory Terminal Grade) */
+  --cd-bg-page: #0A0E17;
+  --cd-bg-surface: #111726;
+  --cd-bg-surface-raised: #182033;
+  --cd-bg-surface-overlay: #1F2942;
+  --cd-bg-panel-aside: #0D121F;
+
+  /* Border & Separator Tokens */
+  --cd-border-subtle: #1C2438;
+  --cd-border-default: #26334D;
+  --cd-border-hover: #3B4B6E;
+  --cd-border-focus: #3B82F6;
+  --cd-border-divider: rgba(255, 255, 255, 0.07);
+
+  /* Typography Colors */
+  --cd-text-primary: #F8FAFC;
+  --cd-text-secondary: #94A3B8;
+  --cd-text-muted: #64748B;
+  --cd-text-disabled: #475569;
+  --cd-text-inverse: #0A0E17;
+
+  /* Accent & Interactive Tokens */
+  --cd-accent-primary: #3B82F6;
+  --cd-accent-hover: #2563EB;
+  --cd-accent-subtle: rgba(59, 130, 246, 0.15);
+  --cd-accent-ring: rgba(59, 130, 246, 0.4);
+
+  /* Semantic Regulatory Tokens */
+  /* 1. Approved / Clean / Compliant */
+  --cd-status-approved-text: #34D399;
+  --cd-status-approved-bg: rgba(16, 185, 129, 0.12);
+  --cd-status-approved-border: rgba(16, 185, 129, 0.3);
+
+  /* 2. Blocked / Denied / Sanctioned (Direct Export Stop) */
+  --cd-status-blocked-text: #F87171;
+  --cd-status-blocked-bg: rgba(239, 68, 68, 0.14);
+  --cd-status-blocked-border: rgba(239, 68, 68, 0.35);
+
+  /* 3. Pending / Investigation / Warning (Cognitive Pause) */
+  --cd-status-pending-text: #FBBF24;
+  --cd-status-pending-bg: rgba(245, 158, 11, 0.14);
+  --cd-status-pending-border: rgba(245, 158, 11, 0.35);
+
+  /* 4. AI-Generated Intelligence (9-Agent Sequence) */
+  --cd-status-ai-text: #A78BFA;
+  --cd-status-ai-bg: rgba(139, 92, 246, 0.14);
+  --cd-status-ai-border: rgba(139, 92, 246, 0.35);
+
+  /* 5. CECO Personal Liability & Criminal Exposure (§18/19 AWG) */
+  --cd-status-ceco-text: #FB7185;
+  --cd-status-ceco-bg: rgba(244, 63, 94, 0.16);
+  --cd-status-ceco-border: rgba(244, 63, 94, 0.45);
+
+  /* Typography Stacks */
+  --cd-font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --cd-font-arabic: 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --cd-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Spatial Scales */
+  --cd-radius-sm: 4px;
+  --cd-radius-md: 6px;
+  --cd-radius-lg: 8px;
+  --cd-radius-xl: 12px;
+
+  /* Shadows */
+  --cd-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --cd-shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+  --cd-shadow-lg: 0 10px 25px -5px rgba(0, 0, 0, 0.55);
+
+  /* Transitions */
+  --cd-transition-fast: 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  --cd-transition-normal: 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --cd-transition-slow: 350ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Data Visualization Scale */
+  --cd-chart-1: #3B82F6;
+  --cd-chart-2: #10B981;
+  --cd-chart-3: #F59E0B;
+  --cd-chart-4: #8B5CF6;
+  --cd-chart-5: #06B6D4;
+}
+
+[data-theme="light"] {
+  --cd-bg-page: #F8FAFC;
+  --cd-bg-surface: #FFFFFF;
+  --cd-bg-surface-raised: #F1F5F9;
+  --cd-bg-surface-overlay: #FFFFFF;
+  --cd-bg-panel-aside: #F8FAFC;
+
+  --cd-border-subtle: #E2E8F0;
+  --cd-border-default: #CBD5E1;
+  --cd-border-hover: #94A3B8;
+  --cd-border-focus: #2563EB;
+  --cd-border-divider: rgba(0, 0, 0, 0.06);
+
+  --cd-text-primary: #0F172A;
+  --cd-text-secondary: #475569;
+  --cd-text-muted: #64748B;
+  --cd-text-disabled: #94A3B8;
+  --cd-text-inverse: #FFFFFF;
+
+  --cd-accent-primary: #2563EB;
+  --cd-accent-hover: #1D4ED8;
+  --cd-accent-subtle: rgba(37, 99, 235, 0.1);
+  --cd-accent-ring: rgba(37, 99, 235, 0.3);
+
+  --cd-status-approved-text: #059669;
+  --cd-status-approved-bg: #ECFDF5;
+  --cd-status-approved-border: #A7F3D0;
+
+  --cd-status-blocked-text: #DC2626;
+  --cd-status-blocked-bg: #FEF2F2;
+  --cd-status-blocked-border: #FECACA;
+
+  --cd-status-pending-text: #D97706;
+  --cd-status-pending-bg: #FFFBEB;
+  --cd-status-pending-border: #FDE68A;
+
+  --cd-status-ai-text: #7C3AED;
+  --cd-status-ai-bg: #F5F3FF;
+  --cd-status-ai-border: #DDD6FE;
+
+  --cd-status-ceco-text: #E11D48;
+  --cd-status-ceco-bg: #FFF1F2;
+  --cd-status-ceco-border: #FECDD3;
+
+  --cd-shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --cd-shadow-md: 0 4px 10px -2px rgba(0, 0, 0, 0.08);
+  --cd-shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.12);
+}
+
+/* Global Typography & Font Family Assignment */
+body {
+  font-family: var(--cd-font-sans);
+  background-color: var(--cd-bg-page);
+  color: var(--cd-text-primary);
+  letter-spacing: -0.01em;
+}
+
+[dir="rtl"] {
+  font-family: var(--cd-font-arabic);
+  letter-spacing: normal;
+  line-height: 1.62;
+}
+
+[dir="rtl"] .font-mono {
+  font-family: var(--cd-font-mono);
+  direction: ltr;
+  display: inline-block;
+}
+
+/* Monospace numerals enforcement */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Base Component Classes */
+.cd-card {
+  background-color: var(--cd-bg-surface);
+  border: 1px solid var(--cd-border-default);
+  border-radius: var(--cd-radius-lg);
+  box-shadow: var(--cd-shadow-sm);
+  transition: border-color var(--cd-transition-fast);
+}
+
+.cd-card:hover {
+  border-color: var(--cd-border-hover);
+}
+
+.cd-card-raised {
+  background-color: var(--cd-bg-surface-raised);
+  border: 1px solid var(--cd-border-default);
+  border-radius: var(--cd-radius-lg);
+  box-shadow: var(--cd-shadow-md);
+}
+
+/* Button Component Classes */
+.cd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 500;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  border-radius: var(--cd-radius-md);
+  padding: 0.5rem 0.875rem;
+  white-space: nowrap;
+  transition: all var(--cd-transition-fast);
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.cd-btn:focus-visible {
+  outline: 2px solid var(--cd-accent-primary);
+  outline-offset: 2px;
+}
+
+.cd-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cd-btn-primary {
+  background-color: var(--cd-accent-primary);
+  color: #FFFFFF;
+}
+
+.cd-btn-primary:hover:not(:disabled) {
+  background-color: var(--cd-accent-hover);
+}
+
+.cd-btn-secondary {
+  background-color: var(--cd-bg-surface-raised);
+  color: var(--cd-text-primary);
+  border-color: var(--cd-border-default);
+}
+
+.cd-btn-secondary:hover:not(:disabled) {
+  background-color: var(--cd-border-subtle);
+  border-color: var(--cd-border-hover);
+}
+
+.cd-btn-ghost {
+  background-color: transparent;
+  color: var(--cd-text-secondary);
+}
+
+.cd-btn-ghost:hover:not(:disabled) {
+  color: var(--cd-text-primary);
+  background-color: var(--cd-bg-surface-raised);
+}
+
+.cd-btn-destructive {
+  background-color: var(--cd-status-blocked-bg);
+  color: var(--cd-status-blocked-text);
+  border-color: var(--cd-status-blocked-border);
+}
+
+.cd-btn-destructive:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.25);
+}
+
+.cd-btn-ceco {
+  background-color: var(--cd-status-ceco-bg);
+  color: var(--cd-status-ceco-text);
+  border-color: var(--cd-status-ceco-border);
+  font-weight: 600;
+}
+
+.cd-btn-ceco:hover:not(:disabled) {
+  background-color: rgba(244, 63, 94, 0.28);
+}
+
+/* Status Badges */
+.cd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--cd-radius-sm);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.cd-badge-approved {
+  background-color: var(--cd-status-approved-bg);
+  color: var(--cd-status-approved-text);
+  border-color: var(--cd-status-approved-border);
+}
+
+.cd-badge-blocked {
+  background-color: var(--cd-status-blocked-bg);
+  color: var(--cd-status-blocked-text);
+  border-color: var(--cd-status-blocked-border);
+}
+
+.cd-badge-pending {
+  background-color: var(--cd-status-pending-bg);
+  color: var(--cd-status-pending-text);
+  border-color: var(--cd-status-pending-border);
+}
+
+.cd-badge-ai {
+  background-color: var(--cd-status-ai-bg);
+  color: var(--cd-status-ai-text);
+  border-color: var(--cd-status-ai-border);
+}
+
+.cd-badge-ceco {
+  background-color: var(--cd-status-ceco-bg);
+  color: var(--cd-status-ceco-text);
+  border-color: var(--cd-status-ceco-border);
+}
+
+/* Input Fields */
+.cd-input {
+  background-color: var(--cd-bg-surface-raised);
+  border: 1px solid var(--cd-border-default);
+  color: var(--cd-text-primary);
+  border-radius: var(--cd-radius-md);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.8125rem;
+  width: 100%;
+  transition: border-color var(--cd-transition-fast);
+}
+
+.cd-input:focus {
+  outline: none;
+  border-color: var(--cd-accent-primary);
+  box-shadow: 0 0 0 1px var(--cd-accent-primary);
+}
+
+.cd-input::placeholder {
+  color: var(--cd-text-muted);
+}
+
+/* Table Elements */
+.cd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.cd-table th {
+  text-align: left;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--cd-text-muted);
+  border-bottom: 1px solid var(--cd-border-default);
+  background-color: var(--cd-bg-surface-raised);
+}
+
+[dir="rtl"] .cd-table th {
+  text-align: right;
+}
+
+.cd-table td {
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--cd-border-subtle);
+  color: var(--cd-text-primary);
+}
+
+.cd-table tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.02);
+}
+
+[data-theme="light"] .cd-table tbody tr:hover {
+  background-color: rgba(0, 0, 0, 0.02);
+}
+
+/* Custom Scrollbar for High-Density Regulatory Viewports */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cd-border-default);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--cd-border-hover);
+}
