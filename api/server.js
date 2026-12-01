@@ -70,7 +70,7 @@ if (process.env.SCHEDULERS_ENABLED === 'false') {
 if (process.env.NODE_ENV === 'production') {
   const distPath = path.join(__dirname, '../client/dist');
   app.use(require('express').static(distPath));
-  app.get('*', (req, res) => res.sendFile(path.join(distPath, 'index.html')));
+  app.get('/{*path}', (req, res) => res.sendFile(path.join(distPath, 'index.html')));
 }
 
 app.listen(port, '0.0.0.0', () => {
