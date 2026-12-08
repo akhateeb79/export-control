@@ -1106,6 +1106,21 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     next();
   }), middleware.finalize);
 
+  router.post('/:id/retrigger', ...chain(['COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'CLIENT_ADMIN', 'SUPER_ADMIN']), asyncHandler(async (request, response) => {
+    const client = response.locals.dbClient;
+    const result = await client.query(
+      `SELECT * FROM compliance_cases WHERE id = $1 AND tenant_id = $2`,
+      [request.params.id, request.auth.tenant_id]
+    );
+    const caseRecord = result.rows[0];
+    if (!caseRecord) throw new ApiError(404, 'NOT_FOUND');
+    if (!['SUBMITTED', 'SCREENING'].includes(caseRecord.state)) {
+      throw new ApiError(409, 'VALIDATION_FAILED', { message: 'Case is not in a retriggerable state', state: caseRecord.state });
+    }
+    orchestrator?.(caseRecord.id, request.auth.tenant_id);
+    return response.status(202).json({ case_id: caseRecord.id, message: 'Pipeline retriggered' });
+  }));
+
   router.post('/:id/submit', ...chain(CASE_ROLES, 'SANCTIONS'), asyncHandler(async (request, response, next) => {
     const client = response.locals.dbClient;
     const result = await client.query(
