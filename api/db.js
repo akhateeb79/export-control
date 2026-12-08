@@ -7,12 +7,10 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 function createPool(config) {
   const pool = new Pool({
     connectionString: config.databaseUrl,
-    // Keep TCP connections alive so the OS doesn't silently drop them
+    max: 8,
     keepAlive: true,
     keepAliveInitialDelayMillis: 10000,
-    // Hard limit: if the server goes away, fail fast rather than hang forever
     connectionTimeoutMillis: 10000,
-    // Recycle idle connections before the DB/firewall drops them (default 10s idle → crash)
     idleTimeoutMillis: 30000,
   });
   // A pg client can emit 'error' if the socket dies while idle in the pool.
