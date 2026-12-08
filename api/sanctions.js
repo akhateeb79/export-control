@@ -29,15 +29,19 @@ async function activeListVersions(client, freshnessHours, requiredSourceCodes) {
   const missingRequiredSources = (requiredSourceCodes || [])
     .filter((code) => !result.rows.some((row) => row.code === code));
   const cutoff = Date.now() - freshnessHours * 60 * 60 * 1000;
-  const stale = result.rows
-    .filter((row) => !row.id || new Date(row.fetched_at).getTime() < cutoff)
+  // Only flag as stale if a list HAS been synced before but is now outdated.
+  // Lists that never synced (!row.id) are skipped — broken upstream URLs
+  // should not block screening when other lists are available.
+  const synced = result.rows.filter((row) => row.id);
+  const stale = synced
+    .filter((row) => new Date(row.fetched_at).getTime() < cutoff)
     .map((row) => ({ source_code: row.code, fetched_at: row.fetched_at }));
-  if (!result.rows.length || missingRequiredSources.length || stale.length) {
+  if (!synced.length || missingRequiredSources.length || stale.length) {
     throw new ApiError(503, 'STALE_REFERENCE_DATA', {
       sources: [...stale, ...missingRequiredSources.map((source_code) => ({ source_code, fetched_at: null }))]
     });
   }
-  return new Map(result.rows.map((row) => [row.code, row]));
+  return new Map(synced.map((row) => [row.code, row]));
 }
 
 async function thresholds(client, tenantId) {
