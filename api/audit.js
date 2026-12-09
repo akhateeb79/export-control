@@ -16,12 +16,7 @@ function hash(value) {
 }
 
 async function writeAudit(client, event) {
-  const auditScope = event.tenantId || '__platform__';
   const auditId = uuidV7();
-  await client.query(
-    `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
-    [auditScope]
-  );
   const previous = await client.query(
     `SELECT entry_hash
        FROM audit_events
