@@ -132,13 +132,36 @@ function useCaseDetail(id) {
     catch (e) { setAction({ busy: '', error: errorMessage(e) }); }
   }
 
-  async function amendCase() {
-    const reason = window.prompt('Amendment reason:');
-    if (!reason) return;
-    const dest = window.prompt('Destination country (blank = keep)', payload?.case?.destination_country || '');
+  // Submit an amendment from the in-app dialog. Reflects the change instantly by
+  // reloading the case; throws so the dialog can show inline errors.
+  async function amendCase(fields) {
+    const reason = String(fields?.reason || '').trim();
+    if (!reason) throw new Error('An amendment reason is required.');
+    const body = { reason };
+    const dest = String(fields?.destination_country || '').trim();
+    const endUse = String(fields?.declared_end_use || '').trim();
+    if (dest) body.destination_country = dest.toUpperCase();
+    if (endUse) body.stated_end_use = endUse;
+    setAction({ busy: 'amend', error: '' });
     try {
-      await apiFetch(`/api/v1/cases/${id}/amend`, { method: 'PATCH', body: JSON.stringify({ reason, ...(dest ? { destination_country: dest.toUpperCase() } : {}) }) });
+      await apiFetch(`/api/v1/cases/${id}/amend`, { method: 'PATCH', body: JSON.stringify(body) });
       await load();
+      setAction({ busy: '', error: '' });
+    } catch (e) {
+      setAction({ busy: '', error: errorMessage(e) });
+      throw e;
+    }
+  }
+
+  // Resume a pipeline that stalled at SCREENING/SUBMITTED (e.g. the worker was
+  // interrupted by a redeploy). Re-drives orchestration from where it left off.
+  async function retrigger() {
+    setAction({ busy: 'resume', error: '' });
+    try {
+      await apiFetch(`/api/v1/cases/${id}/retrigger`, { method: 'POST', body: '{}' });
+      showToast('Processing resumed — the pipeline is running again.');
+      await load();
+      setAction({ busy: '', error: '' });
     } catch (e) { setAction({ busy: '', error: errorMessage(e) }); }
   }
 
@@ -172,7 +195,7 @@ function useCaseDetail(id) {
     reviewConfirmed, setReviewConfirmed,
     cecoUserId, pdfBusy,
     toast, showToast, live,
-    runAction, amendCase, cloneCase, downloadPdf,
+    runAction, amendCase, cloneCase, downloadPdf, retrigger,
   };
 }
 
@@ -616,6 +639,90 @@ function FactsPanel({ payload, canEdit, lang, caseId, onApplied }) {
   );
 }
 
+/* ─── Amend dialog (replaces window.prompt) ────────────── */
+function AmendDialog({ open, caseRecord, lang, busy, onSubmit, onClose }) {
+  const [reason, setReason] = useState('');
+  const [dest, setDest] = useState('');
+  const [endUse, setEndUse] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (open) {
+      setReason(''); setErr('');
+      setDest(caseRecord?.destination_country || '');
+      setEndUse(caseRecord?.declared_end_use || caseRecord?.stated_end_use || '');
+    }
+  }, [open, caseRecord]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+  const isAr = lang === 'ar';
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!reason.trim()) { setErr(isAr ? 'سبب التعديل مطلوب.' : 'An amendment reason is required.'); return; }
+    try {
+      await onSubmit({ reason, destination_country: dest, declared_end_use: endUse });
+      onClose();
+    } catch (ex) { setErr(errorMessage(ex)); }
+  }
+
+  const label = { fontSize: 11, fontWeight: 700, color: 'var(--cd-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6, display: 'block' };
+  const input = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface)', color: 'var(--cd-text-primary)', fontSize: 13, boxSizing: 'border-box', fontFamily: 'var(--cd-font-sans)' };
+
+  return (
+    <div onMouseDown={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(5,8,16,0.72)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <form onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}
+        style={{ width: '100%', maxWidth: 480, background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)', borderRadius: 14, boxShadow: '0 24px 60px rgba(0,0,0,0.5)', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid var(--cd-border-subtle)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <RefreshCw size={16} style={{ color: 'var(--cd-accent-primary)' }} />
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--cd-text-primary)' }}>{isAr ? 'تعديل الحالة' : 'Amend Case'}</div>
+              <div style={{ fontSize: 11, color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>{caseRecord?.case_ref}</div>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" style={{ background: 'transparent', border: 'none', color: 'var(--cd-text-muted)', cursor: 'pointer', padding: 4, display: 'flex' }}><X size={18} /></button>
+        </div>
+
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ fontSize: 12, color: 'var(--cd-text-secondary)', lineHeight: 1.6, padding: '10px 12px', borderRadius: 8, background: 'var(--cd-bg-surface-raised)', border: '1px solid var(--cd-border-subtle)' }}>
+            {isAr ? 'سيعيد التعديل الحالة إلى المسودة لإعادة المعالجة. ستنعكس التغييرات فوراً.' : 'Amending returns the case to Draft for reprocessing. Your changes are reflected immediately.'}
+          </div>
+          <div>
+            <label style={label}>{isAr ? 'سبب التعديل' : 'Amendment reason'} *</label>
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} autoFocus rows={3}
+              placeholder={isAr ? 'اذكر سبب التعديل…' : 'Describe why this case is being amended…'}
+              style={{ ...input, minHeight: 80, resize: 'vertical' }} />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div>
+              <label style={label}>{isAr ? 'الوجهة' : 'Destination'}</label>
+              <input value={dest} onChange={(e) => setDest(e.target.value)} maxLength={2} placeholder="AE" style={{ ...input, textTransform: 'uppercase' }} />
+            </div>
+            <div>
+              <label style={label}>{isAr ? 'الاستخدام النهائي' : 'Declared end use'}</label>
+              <input value={endUse} onChange={(e) => setEndUse(e.target.value)} placeholder={isAr ? 'اختياري' : 'Optional'} style={input} />
+            </div>
+          </div>
+          {err && <div style={{ fontSize: 12, color: 'var(--cd-status-blocked-text)', padding: '8px 12px', borderRadius: 8, background: 'var(--cd-status-blocked-bg)', border: '1px solid var(--cd-status-blocked-border)' }}>{err}</div>}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 20px', borderTop: '1px solid var(--cd-border-subtle)' }}>
+          <button type="button" onClick={onClose} style={{ padding: '9px 16px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-secondary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{isAr ? 'إلغاء' : 'Cancel'}</button>
+          <button type="submit" disabled={busy || !reason.trim()}
+            style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: reason.trim() ? 'var(--cd-accent-primary)' : 'var(--cd-bg-surface-raised)', color: reason.trim() ? '#fff' : 'var(--cd-text-muted)', fontSize: 12, fontWeight: 700, cursor: busy || !reason.trim() ? 'not-allowed' : 'pointer' }}>
+            {busy ? (isAr ? 'جار الحفظ…' : 'Saving…') : (isAr ? 'حفظ التعديل' : 'Save Amendment')}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 /* ─── Action panel (all states) ────────────────────────── */
 function ActionPanel({
   payload, lang, caseId,
@@ -623,7 +730,7 @@ function ActionPanel({
   reviewerName, setReviewerName, reviewNotes, setReviewNotes,
   reviewConfirmed, setReviewConfirmed,
   cecoUserId, canDecide, canEdit, role,
-  runAction, amendCase, cloneCase, downloadPdf, pdfBusy,
+  runAction, onAmend, cloneCase, downloadPdf, pdfBusy, retrigger,
 }) {
   const c = payload?.case || {};
   const screening = payload?.screening_results || [];
@@ -726,6 +833,20 @@ function ActionPanel({
         </button>
       )}
 
+      {/* Resume a stalled pipeline (SCREENING/SUBMITTED) */}
+      {['SCREENING', 'SUBMITTED'].includes(c.state) && (
+        <div style={{ padding: 12, borderRadius: 10, background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 11, color: 'var(--cd-text-secondary)', lineHeight: 1.6 }}>
+            {lang === 'ar' ? 'لا يزال الفحص جارياً. إذا توقف التقدم، أعد تشغيل المعالجة.' : 'Screening is in progress. If it appears stuck, you can resume processing.'}
+          </div>
+          <button disabled={!!actionState.busy} onClick={retrigger}
+            style={{ width: '100%', padding: '10px', borderRadius: 8, border: '1px solid var(--cd-accent-ring, var(--cd-border-default))', background: 'var(--cd-accent-subtle, var(--cd-bg-surface-raised))', color: 'var(--cd-accent-primary)', fontWeight: 700, fontSize: 12, cursor: actionState.busy ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: actionState.busy ? 0.6 : 1 }}>
+            <RefreshCw size={13} />
+            {actionState.busy === 'resume' ? (lang === 'ar' ? 'جار الاستئناف…' : 'Resuming…') : (lang === 'ar' ? 'استئناف المعالجة' : 'Resume Processing')}
+          </button>
+        </div>
+      )}
+
       {/* PENDING_DECISION / AWAITING_CECO_REVIEW decision buttons */}
       {!confirmedHit && ['PENDING_DECISION', 'AWAITING_CECO_REVIEW'].includes(c.state) && canDecide && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -810,7 +931,7 @@ function ActionPanel({
         </button>
         {canEdit && (
           <>
-            <button onClick={amendCase} style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            <button onClick={onAmend} style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
               {lang === 'ar' ? 'تعديل' : 'Amend'}
             </button>
             <button onClick={cloneCase} style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cd-border-default)', background: 'var(--cd-bg-surface-raised)', color: 'var(--cd-text-primary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
@@ -861,6 +982,7 @@ export default function CaseDetail() {
 
   const hook = useCaseDetail(id);
   const { payload, error, load, toast, showToast } = hook;
+  const [amendOpen, setAmendOpen] = useState(false);
   const c = payload?.case;
 
   if (error) return (
@@ -966,9 +1088,19 @@ export default function CaseDetail() {
             payload={payload} lang={lang} caseId={id}
             role={role} canDecide={canDecide} canEdit={canEdit}
             {...hook}
+            onAmend={() => setAmendOpen(true)}
           />
         </div>
       </div>
+
+      <AmendDialog
+        open={amendOpen}
+        caseRecord={c}
+        lang={lang}
+        busy={hook.actionState.busy === 'amend'}
+        onSubmit={hook.amendCase}
+        onClose={() => setAmendOpen(false)}
+      />
 
       {/* Supplementary panels */}
       <div style={{ borderTop: '1px solid var(--cd-border-default)', padding: '0 20px 32px', display: 'flex', flexDirection: 'column', gap: 20, marginTop: 8 }}>
