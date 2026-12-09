@@ -131,10 +131,8 @@ function createCaseLifecycle({ auditWriter = writeAudit, notificationService } =
       throw new ApiError(409, 'IMMUTABLE_RULE', { rule: 'CONFIRMED_SANCTIONS_MATCH' });
     }
     if (toState === 'APPROVED') {
-      const [screened, classified] = await Promise.all([
-        hasScreeningRecord(client, tenantId, caseId),
-        hasClassificationRecord(client, tenantId, caseId)
-      ]);
+      const screened = await hasScreeningRecord(client, tenantId, caseId);
+      const classified = await hasClassificationRecord(client, tenantId, caseId);
       if (!screened || !classified) {
         throw new ApiError(409, 'IMMUTABLE_RULE', {
           rule: 'APPROVAL_REQUIRES_SCREENING_AND_CLASSIFICATION',

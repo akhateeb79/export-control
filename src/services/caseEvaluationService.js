@@ -213,15 +213,13 @@ async function safeQuery(client, text, params = []) {
 async function evaluateCases(client, tenantId, records) {
   if (!records.length) return [];
   const ids = records.map((record) => record.id);
-  const [assessments, screenings, classifications, documents, determinations, overrides, parties] = await Promise.all([
-    safeQuery(client, `SELECT case_id, assessment_type, score, requires_review FROM assessment_results WHERE tenant_id = $1 AND case_id = ANY($2::uuid[])`, [tenantId, ids]),
-    safeQuery(client, `SELECT case_id, source_code, status FROM screening_results WHERE tenant_id = $1 AND case_id = ANY($2::uuid[])`, [tenantId, ids]),
-    safeQuery(client, `SELECT case_id, eccn, is_ear99, confidence FROM classification_results WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) ORDER BY created_at DESC`, [tenantId, ids]),
-    safeQuery(client, `SELECT case_id, extraction_status, field_confidence FROM case_documents WHERE tenant_id = $1 AND case_id = ANY($2::uuid[])`, [tenantId, ids]),
-    safeQuery(client, `SELECT DISTINCT ON (case_id) case_id, outcome FROM licence_determinations WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) ORDER BY case_id, id DESC`, [tenantId, ids]),
-    safeQuery(client, `SELECT case_id, system_recommendation, human_decision, rationale FROM override_records WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) ORDER BY created_at DESC`, [tenantId, ids]),
-    safeQuery(client, `SELECT case_id, COUNT(*)::int AS count FROM case_parties WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) GROUP BY case_id`, [tenantId, ids])
-  ]);
+  const assessments = await safeQuery(client, `SELECT case_id, assessment_type, score, requires_review FROM assessment_results WHERE tenant_id = $1 AND case_id = ANY($2::uuid[])`, [tenantId, ids]);
+  const screenings = await safeQuery(client, `SELECT case_id, source_code, status FROM screening_results WHERE tenant_id = $1 AND case_id = ANY($2::uuid[])`, [tenantId, ids]);
+  const classifications = await safeQuery(client, `SELECT case_id, eccn, is_ear99, confidence FROM classification_results WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) ORDER BY created_at DESC`, [tenantId, ids]);
+  const documents = await safeQuery(client, `SELECT case_id, extraction_status, field_confidence FROM case_documents WHERE tenant_id = $1 AND case_id = ANY($2::uuid[])`, [tenantId, ids]);
+  const determinations = await safeQuery(client, `SELECT DISTINCT ON (case_id) case_id, outcome FROM licence_determinations WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) ORDER BY case_id, id DESC`, [tenantId, ids]);
+  const overrides = await safeQuery(client, `SELECT case_id, system_recommendation, human_decision, rationale FROM override_records WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) ORDER BY created_at DESC`, [tenantId, ids]);
+  const parties = await safeQuery(client, `SELECT case_id, COUNT(*)::int AS count FROM case_parties WHERE tenant_id = $1 AND case_id = ANY($2::uuid[]) GROUP BY case_id`, [tenantId, ids]);
   const scores = records.map(riskScore).filter((value) => value != null);
   const mean = scores.length ? scores.reduce((sum, value) => sum + value, 0) / scores.length : null;
   const variance = scores.length ? scores.reduce((sum, value) => sum + ((value - mean) ** 2), 0) / scores.length : null;
