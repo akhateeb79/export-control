@@ -1,5 +1,5 @@
 'use strict';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -50,6 +50,8 @@ function useCaseDetail(id) {
   const [cecoUserId, setCecoUserId] = useState(null);
   const [pdfBusy, setPdfBusy]   = useState(false);
   const [toast, setToast]       = useState('');
+  const [live, setLive]         = useState(false);
+  const prevStateRef = useRef(null);
 
   const load = useCallback(async () => {
     try { setPayload(await apiFetch(`/api/v1/cases/${id}`)); setError(''); }
@@ -70,12 +72,59 @@ function useCaseDetail(id) {
     return () => { active = false; };
   }, []);
 
+  const state = payload?.case?.state;
+  const terminal = !state || ['APPROVED','BLOCKED','CLOSED','FAILED'].includes(state);
+  const isHumanGate = ['SCREENING_REVIEW','PENDING_DECISION','AWAITING_CECO_REVIEW','REVIEW_REQUIRED'].includes(state);
+
+  // Live updates: subscribe to the case monitor SSE stream so the current step,
+  // state and next action update in real time while the pipeline runs — no page
+  // refresh needed. Falls back to polling below if the stream drops.
   useEffect(() => {
-    const state = payload?.case?.state;
-    if (!state || ['DRAFT','APPROVED','BLOCKED','CLOSED','FAILED'].includes(state)) return;
-    const t = setInterval(load, 3000);
+    if (terminal || isHumanGate) { setLive(false); return; }
+    let cancelled = false, source, timer, delay = 1000;
+    const EVENTS = ['agent_started','agent_completed','agent_failed','agent_retrying','state_changed','case_blocked','recommendation_ready','actions_generated','ceco_gate_triggered','stream_closed'];
+    function connect() {
+      if (cancelled) return;
+      try { source = new EventSource(`/api/v1/cases/${id}/monitor/stream?client_id=${encodeURIComponent(`cd-${id}-${Date.now()}`)}`); }
+      catch { return; }
+      source.onopen = () => { if (!cancelled) { setLive(true); delay = 1000; } };
+      const recv = (msg) => {
+        if (cancelled) return;
+        if (msg?.type === 'actions_generated') loadActions();
+        else load();
+      };
+      EVENTS.forEach(n => source.addEventListener(n, recv));
+      source.onerror = () => {
+        source.close(); setLive(false);
+        if (cancelled) return;
+        timer = setTimeout(connect, delay);
+        delay = Math.min(delay * 2, 15000);
+      };
+    }
+    connect();
+    return () => { cancelled = true; clearTimeout(timer); source?.close(); setLive(false); };
+  }, [id, terminal, isHumanGate, load, loadActions]);
+
+  // Polling fallback — covers human-gate states (no SSE agent activity) and any
+  // dropped stream, so the page still advances on its own.
+  useEffect(() => {
+    if (terminal) return;
+    const t = setInterval(load, isHumanGate ? 4000 : 3000);
     return () => clearInterval(t);
-  }, [id, payload?.case?.state, load]);
+  }, [id, terminal, isHumanGate, load]);
+
+  // Announce every state change so the user sees the new step/next action
+  // immediately instead of inferring it from the panel.
+  useEffect(() => {
+    if (!state) return;
+    const prev = prevStateRef.current;
+    prevStateRef.current = state;
+    if (prev && prev !== state) {
+      const n = nextActionFor(state, 'en');
+      setToast(`Now ${state.replace(/_/g, ' ')} — ${n.action}`);
+      setTimeout(() => setToast(''), 6000);
+    }
+  }, [state]);
 
   async function runAction(action, path, opts) {
     setAction({ busy: action, error: '' });
@@ -122,7 +171,7 @@ function useCaseDetail(id) {
     reviewNotes, setReviewNotes,
     reviewConfirmed, setReviewConfirmed,
     cecoUserId, pdfBusy,
-    toast, showToast,
+    toast, showToast, live,
     runAction, amendCase, cloneCase, downloadPdf,
   };
 }
@@ -273,13 +322,21 @@ function StepIcon({ status }) {
   return <div style={{ width: 10, height: 10, borderRadius: '50%', border: '2px solid var(--cd-border-default)' }} />;
 }
 
-function Stepper({ agents, lang }) {
+function Stepper({ agents, lang, live }) {
   const done = agents.filter(a => a.status === 'completed').length;
   return (
     <div style={{ padding: '14px 16px', background: 'var(--cd-bg-surface)', border: '1px solid var(--cd-border-default)', borderRadius: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>
-          {lang === 'ar' ? 'مسار التحقق التسلسلي' : '9-Agent Pipeline'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>
+            {lang === 'ar' ? 'مسار التحقق التسلسلي' : '9-Agent Pipeline'}
+          </div>
+          {live && (
+            <span title={lang === 'ar' ? 'تحديث مباشر' : 'Live — updating automatically'} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 9, fontWeight: 700, color: '#34D399', fontFamily: 'var(--cd-font-mono)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#34D399', boxShadow: '0 0 0 3px rgba(52,211,153,0.2)' }} />
+              {lang === 'ar' ? 'مباشر' : 'Live'}
+            </span>
+          )}
         </div>
         <div style={{ fontSize: 12, color: 'var(--cd-text-secondary)' }}>
           <b style={{ color: done === 9 ? '#34D399' : 'var(--cd-text-primary)' }}>{done}</b> / 9 {lang === 'ar' ? 'مكتمل' : 'complete'}
@@ -896,7 +953,7 @@ export default function CaseDetail() {
 
         {/* Left: pipeline */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 20 }}>
-          <Stepper agents={agents} lang={lang} />
+          <Stepper agents={agents} lang={lang} live={hook.live} />
           <FactsPanel payload={payload} canEdit={canEdit} lang={lang} caseId={id} onApplied={load} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {agents.map(a => <AgentRow key={a.id} a={a} lang={lang} />)}

@@ -1841,8 +1841,8 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
       response.locals.auditEvent = {
         caseId: caseRecord.id,
         eventType: 'SANCTIONS_HIT_CONFIRMED',
-        beforeState: { state: caseRecord.state, screening_result_id: screeningResult.id },
-        afterState: { state: 'BLOCKED', screening_result_id: screeningResult.id },
+        beforeState: { state: caseRecord.state, hits_count: allHits.rows.length },
+        afterState: { state: 'BLOCKED', hits_confirmed: allHits.rows.length },
         rationale
       };
     }
