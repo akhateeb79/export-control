@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Clock, CheckCircle2, AlertOctagon } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import CountryCombobox from '../components/CountryCombobox';
 
@@ -970,12 +971,41 @@ export default function NewCase() {
             {!progress && <div className="intake-queued-card"><span className="intake-spinner" /><div><strong>Compliance orchestration queued</strong><p>The case has been submitted and the screening workflow will begin shortly.</p></div></div>}
             {progress?.blocked && <div className="callout callout-danger mb-4"><strong>Case blocked — sanctions match detected</strong><span>Orchestration stopped and this case requires compliance review.</span></div>}
             {progress?.ceco_review_required && <div className="callout callout-warning mb-4"><strong>This case requires CECO review before proceeding</strong></div>}
-            {progress?.steps?.map((item) => (
-              <div className={`intake-progress-step intake-progress-${String(item.status).toLowerCase()}`} key={item.name}>
-                <span className="intake-progress-icon">{item.status === 'COMPLETE' ? '✓' : item.status === 'BLOCKED' ? '×' : item.status === 'RUNNING' ? <i className="intake-spinner" /> : '○'}</span>
-                <div><strong>{item.name}</strong><small>{item.result || (item.status === 'RUNNING' ? 'Running…' : item.status === 'WAITING' ? 'Waiting' : 'Blocked')}</small></div>
+            {progress?.steps?.length > 0 && (
+              <div style={{ maxWidth: 440, margin: '8px auto 0', textAlign: 'left' }}>
+                {progress.steps.map((item, i) => {
+                  const status = String(item.status || '').toUpperCase();
+                  const isLast = i === progress.steps.length - 1;
+                  const done = status === 'COMPLETE';
+                  const running = status === 'RUNNING';
+                  const blocked = status === 'BLOCKED';
+                  const color = done ? '#34D399' : running ? '#FBBF24' : blocked ? '#F87171' : 'var(--cd-text-muted)';
+                  const ring = done ? 'rgba(52,211,153,0.4)' : running ? 'rgba(251,191,36,0.5)' : blocked ? 'rgba(248,113,113,0.5)' : 'var(--cd-border-default)';
+                  const bg = done ? 'rgba(52,211,153,0.12)' : running ? 'rgba(251,191,36,0.12)' : blocked ? 'rgba(248,113,113,0.12)' : 'var(--cd-bg-surface-raised)';
+                  return (
+                    <div style={{ display: 'flex', gap: 14 }} key={item.name}>
+                      {/* node + connector */}
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <div style={{ width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: bg, border: `1px solid ${ring}`, flexShrink: 0 }}>
+                          {done ? <CheckCircle2 size={16} style={{ color }} />
+                            : blocked ? <AlertOctagon size={16} style={{ color }} />
+                            : running ? <span className="intake-spinner" />
+                            : <Clock size={16} style={{ color }} />}
+                        </div>
+                        {!isLast && <div style={{ width: 2, flex: 1, minHeight: 22, background: done ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)', margin: '4px 0' }} />}
+                      </div>
+                      {/* label */}
+                      <div style={{ paddingTop: 5, paddingBottom: isLast ? 0 : 14 }}>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--cd-text-primary)' }}>{item.name}</div>
+                        <div style={{ fontSize: 12, color, marginTop: 2, fontWeight: 500 }}>
+                          {item.result || (running ? 'Running…' : done ? 'Clear' : blocked ? 'Blocked' : 'Waiting')}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
           <div className="flex flex-wrap justify-center gap-3"><Link className="button-primary" to={`/cases/${submitted?.case_id}`}>View full case</Link><button type="button" className="button-secondary" onClick={() => { setStep(1); setIntake(null); setSubmitted(null); setFile(null); setFiles([]); }}>Submit another case</button></div>
         </section>
