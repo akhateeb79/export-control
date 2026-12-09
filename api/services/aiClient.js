@@ -132,7 +132,7 @@ async function callGroq({ apiKey, model, systemPrompt, userPrompt, maxTokens, sk
 
 async function callGemini({ apiKey, systemPrompt, userPrompt, maxTokens, timeoutMs = 30000 }) {
   if (!apiKey) throw providerError('MODEL_PROVIDER_UNAVAILABLE', 'GEMINI_API_KEY is not configured');
-  const geminiModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const geminiModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite-preview-06-17';
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
@@ -241,7 +241,7 @@ async function callAIAgent({
   if (!isProduction) {
     // Gemini first for all dev agents — free tier, no daily quota exhaustion
     if (geminiApiKey) {
-      console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash'} | Agent: ${agent_type || 'unknown'}`);
+      console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite-preview-06-17'} | Agent: ${agent_type || 'unknown'}`);
       try {
         return await callGemini({ apiKey: geminiApiKey, systemPrompt, userPrompt, maxTokens, timeoutMs: 25000 });
       } catch (geminiError) {
@@ -266,7 +266,7 @@ async function callAIAgent({
   const geminiFirst = (process.env.AI_PRIMARY_PROVIDER || '').toLowerCase() === 'gemini';
 
   if (geminiFirst && geminiApiKey) {
-    console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash'} | Agent: ${agent_type || 'unknown'}`);
+    console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite-preview-06-17'} | Agent: ${agent_type || 'unknown'}`);
     try {
       return await callGemini({ apiKey: geminiApiKey, systemPrompt, userPrompt, maxTokens });
     } catch (geminiError) {
@@ -291,7 +291,7 @@ async function callAIAgent({
   } catch (anthropicError) {
     if (!geminiApiKey) throw anthropicError;
     console.warn(`Falling back from Anthropic to Gemini: ${anthropicError.message}`);
-    console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash'} | Agent: ${agent_type || 'unknown'}`);
+    console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite-preview-06-17'} | Agent: ${agent_type || 'unknown'}`);
     try {
       return await callGemini({ apiKey: geminiApiKey, systemPrompt, userPrompt, maxTokens });
     } catch (geminiError) {
