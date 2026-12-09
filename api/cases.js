@@ -1322,6 +1322,32 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     next();
   }), middleware.finalize);
 
+  router.post('/:id/parties', ...chain(['INITIATOR', 'REVIEWER', 'COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'CLIENT_ADMIN', 'SUPER_ADMIN']), asyncHandler(async (request, response, next) => {
+    const client = response.locals.dbClient;
+    const { party_id, party_role } = request.body || {};
+    if (!party_id || !party_role) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['party_id', 'party_role'] });
+    const caseResult = await client.query(
+      `SELECT id, state FROM compliance_cases WHERE id = $1 AND tenant_id = $2`,
+      [request.params.id, request.auth.tenant_id]
+    );
+    if (!caseResult.rows[0]) throw new ApiError(404, 'NOT_FOUND');
+    if (!['DRAFT'].includes(caseResult.rows[0].state)) throw new ApiError(409, 'CASE_NOT_AMENDABLE', { state: caseResult.rows[0].state });
+    const partyResult = await client.query(
+      `SELECT id FROM parties WHERE id = $1 AND tenant_id = $2`,
+      [party_id, request.auth.tenant_id]
+    );
+    if (!partyResult.rows[0]) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['party_id'] });
+    await client.query(
+      `INSERT INTO case_parties (id, tenant_id, case_id, party_id, party_role)
+       VALUES (gen_random_uuid(), $1, $2, $3, $4)
+       ON CONFLICT (tenant_id, case_id, party_id) DO UPDATE SET party_role = EXCLUDED.party_role`,
+      [request.auth.tenant_id, request.params.id, party_id, party_role]
+    );
+    response.locals.result = { status: 200, body: { case_id: request.params.id, party_id, party_role, added: true } };
+    response.locals.auditEvent = { caseId: request.params.id, eventType: 'CASE_PARTY_ADDED', afterState: { party_id, party_role } };
+    next();
+  }), middleware.finalize);
+
   router.post('/:id/clone', ...chain(['INITIATOR', 'REVIEWER', 'COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'CLIENT_ADMIN', 'SUPER_ADMIN']), asyncHandler(async (request, response, next) => {
     const client = response.locals.dbClient;
     const sourceResult = await client.query(
