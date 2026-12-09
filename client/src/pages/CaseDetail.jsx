@@ -139,6 +139,14 @@ function buildAgentConfig(payload, lang) {
 
   const hasScreening = screening.length > 0;
   const hasClass     = classifications.length > 0;
+  // A potential hit an officer has cleared as a false positive is no longer
+  // "review required"; a confirmed real hit (or confirmed-hit decision) blocks.
+  const isConfirmedHit = s => s.status === 'CONFIRMED_HIT' || s.review_decision === 'SANCTIONS_HIT_CONFIRMED';
+  const isClearedHit   = s => s.review_decision === 'FALSE_POSITIVE_CONFIRMED';
+  const isOpenHit      = s => s.status === 'POTENTIAL_HIT' && !isClearedHit(s);
+  const confirmedHits  = screening.filter(isConfirmedHit).length;
+  const openHits       = screening.filter(isOpenHit).length;
+  const clearedHits    = screening.filter(isClearedHit).length;
   const hasAssess    = assessments.length >= 1;
   const hasEndUse    = assessments.length >= 2;
   const hasRedFlag   = Boolean(eval_?.red_flags?.length || c.red_flag_assessment);
@@ -167,11 +175,14 @@ function buildAgentConfig(payload, lang) {
       id: 2,
       name: isAr ? 'فحص العقوبات والأشخاص المرفوضين' : 'Sanctions & Denied Persons Screening',
       status: stateFor(hasScreening),
-      confidence: hasScreening ? (screening.some(s => s.status === 'CONFIRMED_HIT') ? 100 : screening.some(s => s.status === 'POTENTIAL_HIT') ? 72 : 99) : null,
+      confidence: hasScreening ? (confirmedHits ? 100 : openHits ? 72 : 99) : null,
       summary: hasScreening
-        ? (screening.some(s => s.status === 'CONFIRMED_HIT') ? `CONFIRMED HIT — ${screening.filter(s => s.status === 'CONFIRMED_HIT').length} match(es)` : screening.some(s => s.status === 'POTENTIAL_HIT') ? `${screening.filter(s => s.status === 'POTENTIAL_HIT').length} potential hit(s) — review required` : `All ${screening.length} record(s) CLEAR`)
+        ? (confirmedHits ? `CONFIRMED HIT — ${confirmedHits} match(es)`
+          : openHits ? `${openHits} potential hit(s) — review required`
+          : clearedHits ? `${clearedHits} potential hit(s) reviewed & cleared (false positive)`
+          : `All ${screening.length} record(s) CLEAR`)
         : (isAr ? 'بانتظار الفحص' : 'Screening pending'),
-      tone: screening.some(s => s.status === 'CONFIRMED_HIT') ? 'blocked' : screening.some(s => s.status === 'POTENTIAL_HIT') ? 'warning' : hasScreening ? 'ok' : undefined,
+      tone: confirmedHits ? 'blocked' : openHits ? 'warning' : hasScreening ? 'ok' : undefined,
       findings: hasScreening ? screening.slice(0, 5).map(s => `${s.party_name || s.screened_name || 'Party'}: ${s.status} (score ${s.match_score ?? '—'})`) : ['No results yet'],
     },
     {
@@ -361,13 +372,15 @@ function FactsPanel({ payload, canEdit, lang, caseId, onApplied }) {
                 {lang === 'ar' ? 'الأطراف' : 'Declared Parties'}
               </div>
               {parties.map((p, i) => {
-                const styles = partyBorder(p.screening_status || p.screeningMatch);
                 const matchStatus = p.screening_status || p.screeningMatch;
+                const partyCleared = screening.some(s => (s.party_id === p.party_id || s.party_id === p.id) && isClearedHit(s));
+                const effectiveStatus = partyCleared && ['POTENTIAL_HIT','WATCHLIST_HIT'].includes(matchStatus) ? 'CLEAR' : matchStatus;
+                const styles = partyBorder(effectiveStatus);
                 return (
                   <div key={i} style={{ ...styles, borderRadius: 8, padding: '10px 12px', marginBottom: 6, fontSize: 11 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--cd-font-mono)', fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
                       <span>{p.role || p.party_type || 'Party'}</span>
-                      <span>{['CONFIRMED_HIT','BLOCKED_ENTITY'].includes(matchStatus) ? 'DENIED ENTITY' : ['POTENTIAL_HIT','WATCHLIST_HIT'].includes(matchStatus) ? 'WATCHLIST MATCH' : 'CLEAR'}</span>
+                      <span>{['CONFIRMED_HIT','BLOCKED_ENTITY'].includes(matchStatus) ? 'DENIED ENTITY' : partyCleared && ['POTENTIAL_HIT','WATCHLIST_HIT'].includes(matchStatus) ? 'REVIEWED — CLEARED' : ['POTENTIAL_HIT','WATCHLIST_HIT'].includes(matchStatus) ? 'WATCHLIST MATCH' : 'CLEAR'}</span>
                     </div>
                     <div style={{ fontWeight: 700, color: 'var(--cd-text-primary)' }}>{p.name || p.legal_name || '—'}</div>
                     <div style={{ fontSize: 10, opacity: 0.8 }}>{p.address || p.country || ''}</div>
@@ -442,8 +455,12 @@ function ActionPanel({
 }) {
   const c = payload?.case || {};
   const screening = payload?.screening_results || [];
-  const potentialHits = screening.filter(s => s.status === 'POTENTIAL_HIT');
-  const confirmedHit  = screening.some(s => s.status === 'CONFIRMED_HIT') || c.overall_risk === 'BLOCKED' || c.fired_rule_code === 'RULE_1';
+  // Only hits still open (not cleared as false positive) need officer review.
+  const potentialHits = screening.filter(s => s.status === 'POTENTIAL_HIT' && s.review_decision !== 'FALSE_POSITIVE_CONFIRMED');
+  // The sanctions lock ("Confirmed sanctions match — no override") is reserved for a
+  // genuine confirmed hit or a terminally BLOCKED case — NOT a high risk band, and NOT
+  // a potential hit that an officer has cleared as a false positive.
+  const confirmedHit  = screening.some(s => s.status === 'CONFIRMED_HIT' || s.review_decision === 'SANCTIONS_HIT_CONFIRMED') || c.state === 'BLOCKED';
   const awaitingCeco = c.state === 'AWAITING_CECO_REVIEW';
   const canReviewCeco = role === 'COMPLIANCE_ADMIN' && awaitingCeco && (!cecoUserId || cecoUserId === getSession()?.user?.user_id);
   const rec = c.unified_recommendation;

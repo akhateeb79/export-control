@@ -15,6 +15,21 @@ function hash(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+// Postgres caps NOTIFY payloads at 8000 bytes; a full before/after state (e.g. a
+// LICENCE determination with assessment snapshots) can exceed that and abort the
+// whole transaction with 22023. The case-monitor SSE listener only needs a handful
+// of lightweight fields from each state blob — the authoritative full record is
+// always persisted in audit_events and re-fetchable by audit_event_id — so project
+// the notify payload down to just those fields.
+function monitorState(state) {
+  if (!state || typeof state !== 'object') return state ?? null;
+  const slim = {};
+  for (const key of ['state', 'agent', 'agent_code', 'error_code', 'retry_count', 'will_retry']) {
+    if (state[key] !== undefined) slim[key] = state[key];
+  }
+  return slim;
+}
+
 async function writeAudit(client, event) {
   const auditId = uuidV7();
   const previous = await client.query(
@@ -69,9 +84,9 @@ async function writeAudit(client, event) {
           case_id: event.caseId,
           event_type: event.eventType,
           actor_type: event.actorType,
-          before_state: event.beforeState || null,
-          after_state: event.afterState || null,
-          rationale: event.rationale || null
+          before_state: monitorState(event.beforeState),
+          after_state: monitorState(event.afterState),
+          rationale: typeof event.rationale === 'string' ? event.rationale.slice(0, 2000) : (event.rationale || null)
         })
       ]
     );

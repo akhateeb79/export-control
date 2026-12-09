@@ -15,6 +15,7 @@ unless the document is wrong, in which case fix the document first, then the cod
 | `08-system-flow.md` | Login to report, the whole picture | Onboarding, or when lost |
 | `09-deck-reconciliation.md` | Investor deck corrections | Updating the pitch |
 | `10-gulf-jurisdictions.md` | UAE, KSA, Oman regimes and expansion sequencing | Adding a jurisdiction |
+| `11-screening-review-sop.md` | End-to-end case flow, the two human gates, sanctions false-positive adjudication | Onboarding staff or devs to the review workflow |
 | `build-prompts.md` | One prompt per slice, in order | Every build session |
 | `verification.md` | Checks that must fail — run after each slice | Before starting the next slice |
 

@@ -1637,9 +1637,19 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     const caseRecord = caseResult.rows[0];
     if (!caseRecord) throw new ApiError(404, 'NOT_FOUND');
     const screenings = await client.query(
-      `SELECT sr.*, lv.fetched_at AS list_sync_date
+      `SELECT sr.*, lv.fetched_at AS list_sync_date,
+              srd.decision AS review_decision, srd.rationale AS review_rationale,
+              srd.decided_at AS review_decided_at
          FROM screening_results sr
          JOIN list_versions lv ON lv.id = sr.list_version_id
+         LEFT JOIN LATERAL (
+           SELECT decision, rationale, decided_at
+             FROM screening_review_decisions d
+            WHERE d.case_id = sr.case_id AND d.party_id = sr.party_id
+              AND d.source_code = sr.source_code
+            ORDER BY d.decided_at DESC
+            LIMIT 1
+         ) srd ON TRUE
         WHERE sr.case_id = $1 AND sr.tenant_id = $2
         ORDER BY sr.screened_at, sr.id`,
       [caseRecord.id, request.auth.tenant_id]

@@ -84,6 +84,12 @@ async function loadContext(client, { tenantId, caseId }) {
         ORDER BY cp.created_at`,
       [caseId, tenantId]
     );
+  // A COMPLIANCE_OFFICER may adjudicate a name-only fuzzy match as a false
+  // positive. Once cleared, the hit must not keep driving downstream risk /
+  // licence / recommendation. Exclude hits whose party+source carries a
+  // FALSE_POSITIVE_CONFIRMED decision — the same predicate the re-screening
+  // skip (orchestrator) and sanctions block (api/sanctions.js) already use.
+  // Raw screening_results and the decisions themselves stay intact for audit.
   const screenings = await client.query(
       `SELECT DISTINCT ON (sr.party_id, sr.source_code, sr.matched_entry_id)
               sr.status, sr.top_score, sr.source_code, sr.list_version_id,
@@ -92,6 +98,11 @@ async function loadContext(client, { tenantId, caseId }) {
          JOIN list_sources ls ON ls.code = sr.source_code
         WHERE sr.case_id = $1 AND sr.tenant_id = $2
           AND (sr.status <> 'CLEAR' OR sr.top_score >= 85)
+          AND NOT EXISTS (
+            SELECT 1 FROM screening_review_decisions d
+             WHERE d.case_id = sr.case_id AND d.party_id = sr.party_id
+               AND d.source_code = sr.source_code
+               AND d.decision = 'FALSE_POSITIVE_CONFIRMED')
         ORDER BY sr.party_id, sr.source_code, sr.matched_entry_id, sr.screened_at DESC
         LIMIT 40`,
       [caseId, tenantId]
@@ -113,6 +124,17 @@ async function loadContext(client, { tenantId, caseId }) {
          FROM case_documents
         WHERE case_id = $1 AND tenant_id = $2
         ORDER BY id`,
+      [caseId, tenantId]
+    );
+  // Whether sanctions screening actually ran for this case. Distinct from
+  // `screenings.length`, which is the *unresolved* evidence after false
+  // positives are filtered out — a fully-cleared case has run screening yet
+  // carries zero unresolved hits.
+  const screeningPerformed = await client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM screening_results
+          WHERE case_id = $1 AND tenant_id = $2
+       ) AS performed`,
       [caseId, tenantId]
     );
   const documentFlags = documents.rows.flatMap((document) => (
@@ -138,6 +160,7 @@ async function loadContext(client, { tenantId, caseId }) {
     owners: owners.rows,
     products: products.rows,
     screenings: screenings.rows,
+    screeningPerformed: screeningPerformed.rows[0].performed,
     redFlags: [...redFlags.rows, ...documentFlags],
     documents: documents.rows
   };
@@ -371,7 +394,7 @@ function createLicenceService({ config, modelClient }) {
   async function assessEndUserEndUse(client, { tenantId, caseId }) {
     const context = await loadContext(client, { tenantId, caseId });
     if (!context.parties.length) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['parties'] });
-    if (!context.screenings.length) throw new ApiError(409, 'VALIDATION_FAILED', { fields: ['screening_results'] });
+    if (!context.screeningPerformed) throw new ApiError(409, 'VALIDATION_FAILED', { fields: ['screening_results'] });
     if (!context.products.length) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['products'] });
 
     const [endUserAgent, endUseAgent] = await Promise.all([
@@ -563,7 +586,7 @@ function createLicenceService({ config, modelClient }) {
   async function determine(client, { tenantId, caseId }) {
     const context = await loadContext(client, { tenantId, caseId });
     if (!context.parties.length) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['parties'] });
-    if (!context.screenings.length) throw new ApiError(409, 'VALIDATION_FAILED', { fields: ['screening_results'] });
+    if (!context.screeningPerformed) throw new ApiError(409, 'VALIDATION_FAILED', { fields: ['screening_results'] });
     if (!context.products.length) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['products'] });
 
     const endUserAgent = await publishedAgent(client, 'END_USER');

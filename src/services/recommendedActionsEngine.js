@@ -82,15 +82,15 @@ async function upsertAction(client, tenantId, candidate) {
     }
     const updated = await client.query(
       `UPDATE case_recommended_actions
-          SET urgency = $4, category = $5, title = $6, description = $7,
-              responsible_role = $8, deadline_hours = $9, deadline_at = $10,
-              trigger_rule = $11, trigger_data = $12::jsonb,
-              icp_criterion = $13, auto_create_corrective_action = $14,
+          SET urgency = $3, category = $4, title = $5, description = $6,
+              responsible_role = $7, deadline_hours = $8, deadline_at = $9,
+              trigger_rule = $10, trigger_data = $11::jsonb,
+              icp_criterion = $12, auto_create_corrective_action = $13,
               generated_at = now()
         WHERE id = $1 AND tenant_id = $2
         RETURNING *`,
       [
-        current.id, tenantId, candidate.case_id, candidate.urgency, candidate.category,
+        current.id, tenantId, candidate.urgency, candidate.category,
         candidate.title, candidate.description, candidate.responsible_role,
         candidate.deadline_hours, candidate.deadline_at, candidate.trigger_rule,
         JSON.stringify(candidate.trigger_data || {}), candidate.icp_criterion,

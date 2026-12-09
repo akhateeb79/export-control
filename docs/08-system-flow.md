@@ -57,6 +57,9 @@ End user and end use produce independent scores, independent reasoning, independ
 
 ## 4. Review and Decision
 
+> The step-by-step operating procedure for the two human gates — sanctions screening review
+> (false-positive adjudication) and CECO review — is in `11-screening-review-sop.md`.
+
 | Path | Trigger | Outcome |
 |---|---|---|
 | Fast | All clear, no rule fired | Result on screen; sign-off still required |
