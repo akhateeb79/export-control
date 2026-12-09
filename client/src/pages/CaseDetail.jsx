@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertOctagon, CheckCircle2, Clock, FileText, ShieldAlert, ArrowLeft,
   Download, Fingerprint, Lock, ChevronRight, ChevronDown, AlertTriangle,
-  RefreshCw, Upload, X
+  RefreshCw, Upload, X, UserCheck, ArrowRight, Cpu
 } from 'lucide-react';
 import { apiFetch, apiFetchRaw } from '../lib/api';
 import { getSession } from '../lib/auth';
@@ -174,6 +174,8 @@ function buildAgentConfig(payload, lang) {
     {
       id: 2,
       name: isAr ? 'فحص العقوبات والأشخاص المرفوضين' : 'Sanctions & Denied Persons Screening',
+      gate: c.state === 'SCREENING_REVIEW' ? 'active' : 'gate',
+      gateRole: 'COMPLIANCE_OFFICER',
       status: stateFor(hasScreening),
       confidence: hasScreening ? (confirmedHits ? 100 : openHits ? 72 : 99) : null,
       summary: hasScreening
@@ -242,6 +244,8 @@ function buildAgentConfig(payload, lang) {
     {
       id: 9,
       name: isAr ? 'درجة المخاطر الموحدة والتوصية' : 'Unified Risk Score & Recommendation',
+      gate: ['PENDING_DECISION', 'AWAITING_CECO_REVIEW'].includes(c.state) ? 'active' : 'gate',
+      gateRole: c.state === 'AWAITING_CECO_REVIEW' ? 'COMPLIANCE_ADMIN' : 'COMPLIANCE_OFFICER',
       status: stateFor(hasRec),
       confidence: hasRec ? (rec?.confidence_score ? Math.round(rec.confidence_score * 100) : 97) : null,
       summary: hasRec ? `${rec.risk_score}/100 · ${rec.risk_level} · ${rec.licence_outcome}` : (isAr ? 'بانتظار التوصية' : 'Recommendation pending'),
@@ -272,19 +276,105 @@ function Stepper({ agents, lang }) {
         </div>
       </div>
       <div style={{ display: 'flex', alignItems: 'center' }}>
-        {agents.map((a, i) => (
-          <div key={a.id} style={{ display: 'flex', alignItems: 'center', flex: i < agents.length - 1 ? 1 : '0 0 auto' }}>
-            <div title={a.name} style={{
-              width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-              background: a.status === 'completed' ? 'rgba(52,211,153,0.12)' : a.status === 'running' ? 'rgba(251,191,36,0.12)' : 'var(--cd-bg-surface-raised)',
-              border: `1px solid ${a.status === 'completed' ? 'rgba(52,211,153,0.4)' : a.status === 'running' ? 'rgba(251,191,36,0.4)' : 'var(--cd-border-default)'}`,
-            }}><StepIcon status={a.status} /></div>
-            {i < agents.length - 1 && (
-              <div style={{ flex: 1, height: 2, margin: '0 3px', background: a.status === 'completed' ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)' }} />
-            )}
-          </div>
-        ))}
+        {agents.map((a, i) => {
+          const isGate = Boolean(a.gate);
+          const gateActive = a.gate === 'active';
+          // A human gate gets a violet ring (amber + pulsing when it is the step
+          // awaiting action right now) so the two manual steps stand out from the
+          // automated agents.
+          const ring = a.status === 'completed' ? 'rgba(52,211,153,0.4)'
+            : gateActive ? 'rgba(251,191,36,0.9)'
+            : isGate ? 'rgba(167,139,250,0.7)'
+            : a.status === 'running' ? 'rgba(251,191,36,0.4)'
+            : 'var(--cd-border-default)';
+          const bg = a.status === 'completed' ? 'rgba(52,211,153,0.12)'
+            : gateActive ? 'rgba(251,191,36,0.18)'
+            : isGate ? 'rgba(167,139,250,0.12)'
+            : a.status === 'running' ? 'rgba(251,191,36,0.12)'
+            : 'var(--cd-bg-surface-raised)';
+          const title = isGate ? `${a.name} — human gate (${a.gateRole})` : a.name;
+          return (
+            <div key={a.id} style={{ display: 'flex', alignItems: 'center', flex: i < agents.length - 1 ? 1 : '0 0 auto' }}>
+              <div title={title} style={{
+                position: 'relative', width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                background: bg,
+                border: `${isGate ? 2 : 1}px solid ${ring}`,
+                boxShadow: gateActive ? '0 0 0 3px rgba(251,191,36,0.18)' : 'none',
+              }}>
+                {isGate && a.status !== 'completed'
+                  ? <UserCheck size={14} style={{ color: gateActive ? '#FBBF24' : '#A78BFA' }} />
+                  : <StepIcon status={a.status} />}
+                {isGate && (
+                  <span style={{ position: 'absolute', top: -4, right: -4, width: 12, height: 12, borderRadius: '50%', background: gateActive ? '#FBBF24' : '#A78BFA', color: '#1a1a2e', fontSize: 7, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--cd-font-mono)' }}>
+                    {a.gate === 'active' ? '!' : '•'}
+                  </span>
+                )}
+              </div>
+              {i < agents.length - 1 && (
+                <div style={{ flex: 1, height: 2, margin: '0 3px', background: a.status === 'completed' ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)' }} />
+              )}
+            </div>
+          );
+        })}
       </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12, fontSize: 10, color: 'var(--cd-text-muted)' }}>
+        <UserCheck size={12} style={{ color: '#A78BFA' }} />
+        <span>{lang === 'ar' ? 'خطوات تتطلب مراجعة بشرية (بوابتان)' : 'Steps requiring human review (2 gates): ② Sanctions · ⑨ Final decision / CECO'}</span>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Next-action banner (state → action → role) ───────── */
+function nextActionFor(state, lang) {
+  const isAr = lang === 'ar';
+  const map = {
+    DRAFT:                { icon: FileText,     tone: 'neutral', role: isAr ? 'المُنشئ' : 'Initiator',
+      action: isAr ? 'مسودة — يرسلها المُنشئ للمعالجة.' : 'Draft — initiator submits for processing.' },
+    SCREENING:            { icon: Cpu,          tone: 'auto',    role: isAr ? 'آلي' : 'Automated',
+      action: isAr ? 'الفحص جارٍ — لا إجراء مطلوب.' : 'Screening in progress — automated, no action needed.' },
+    SCREENING_REVIEW:     { icon: ShieldAlert,  tone: 'gate',    role: 'COMPLIANCE_OFFICER',
+      action: isAr ? 'بانتظار مراجعة العقوبات — يجب على مسؤول الامتثال تصفية أو تأكيد المطابقة المحتملة.' : 'Awaiting sanctions review — COMPLIANCE_OFFICER must clear or confirm the potential hit(s).' },
+    REVIEW_REQUIRED:      { icon: AlertTriangle,tone: 'gate',    role: 'COMPLIANCE_OFFICER',
+      action: isAr ? 'التصنيف يحتاج مراجعة بشرية من مسؤول الامتثال.' : 'Classification needs human review — COMPLIANCE_OFFICER must review.' },
+    PENDING_DECISION:     { icon: Fingerprint,  tone: 'gate',    role: 'COMPLIANCE_OFFICER',
+      action: isAr ? 'بانتظار القرار النهائي — يجب على مسؤول الامتثال الموافقة أو الإيقاف.' : 'Awaiting final decision — COMPLIANCE_OFFICER must approve or block.' },
+    AWAITING_CECO_REVIEW: { icon: ShieldAlert,  tone: 'ceco',    role: 'COMPLIANCE_ADMIN',
+      action: isAr ? 'بانتظار توقيع CECO — يجب على مدير الامتثال التصديق (§18/19 AWG).' : 'Awaiting CECO sign-off — COMPLIANCE_ADMIN must attest (§18/19 AWG).' },
+    APPROVED:             { icon: CheckCircle2, tone: 'ok',      role: '—',
+      action: isAr ? 'تمت الموافقة — تم تخليص الشحنة.' : 'Approved — shipment cleared.' },
+    BLOCKED:              { icon: AlertOctagon, tone: 'blocked', role: '—',
+      action: isAr ? 'تم الإيقاف — الشحنة محظورة.' : 'Blocked — shipment prohibited.' },
+    CLOSED:               { icon: CheckCircle2, tone: 'neutral', role: '—',
+      action: isAr ? 'أُغلقت الحالة.' : 'Case closed.' },
+    FAILED:               { icon: AlertOctagon, tone: 'blocked', role: '—',
+      action: isAr ? 'فشل المسار — افتح حالة جديدة.' : 'Pipeline failed — open a new case.' },
+  };
+  return map[state] || { icon: Clock, tone: 'neutral', role: '—', action: `State: ${state}` };
+}
+
+function NextActionBanner({ state, lang }) {
+  const n = nextActionFor(state, lang);
+  const Icon = n.icon;
+  const palette = {
+    gate:    { bg: 'rgba(251,191,36,0.1)',  border: 'rgba(251,191,36,0.4)',  fg: '#FBBF24' },
+    ceco:    { bg: 'var(--cd-status-ceco-bg)', border: 'var(--cd-status-ceco-border)', fg: 'var(--cd-status-ceco-text)' },
+    blocked: { bg: 'var(--cd-status-blocked-bg)', border: 'var(--cd-status-blocked-border)', fg: 'var(--cd-status-blocked-text)' },
+    ok:      { bg: 'rgba(52,211,153,0.1)',  border: 'rgba(52,211,153,0.4)',  fg: '#34D399' },
+    auto:    { bg: 'var(--cd-bg-surface)',  border: 'var(--cd-border-default)', fg: 'var(--cd-text-secondary)' },
+    neutral: { bg: 'var(--cd-bg-surface)',  border: 'var(--cd-border-default)', fg: 'var(--cd-text-secondary)' },
+  }[n.tone];
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 20px', background: palette.bg, borderBottom: `1px solid ${palette.border}`, flexWrap: 'wrap' }}>
+      <Icon size={16} style={{ color: palette.fg, flexShrink: 0 }} />
+      <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>{state}</span>
+      <ArrowRight size={13} style={{ color: 'var(--cd-text-muted)', flexShrink: 0, transform: lang === 'ar' ? 'rotate(180deg)' : 'none' }} />
+      <span style={{ fontSize: 13, color: 'var(--cd-text-primary)', fontWeight: 500, flex: 1, minWidth: 180 }}>{n.action}</span>
+      {n.role !== '—' && (
+        <span style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 999, background: 'var(--cd-bg-surface-raised)', border: `1px solid ${palette.border}`, fontSize: 11, fontWeight: 700, color: palette.fg, fontFamily: 'var(--cd-font-mono)', flexShrink: 0 }}>
+          <UserCheck size={12} />{n.role}
+        </span>
+      )}
     </div>
   );
 }
@@ -329,6 +419,10 @@ function FactsPanel({ payload, canEdit, lang, caseId, onApplied }) {
     : payload?.classifications?.results || [];
   const parties = c.parties || payload?.parties || [];
   const docs = payload?.documents || [];
+  // A party whose potential hit an officer cleared as a false positive should
+  // render as CLEAR, not as a live watchlist match.
+  const screening = payload?.screening_results || [];
+  const isClearedHit = s => s.review_decision === 'FALSE_POSITIVE_CONFIRMED';
 
   const partyBorder = (match) => {
     if (['CONFIRMED_HIT','BLOCKED_ENTITY'].includes(match)) return { border: '1px solid var(--cd-status-blocked-border)', background: 'var(--cd-status-blocked-bg)', color: 'var(--cd-status-blocked-text)' };
@@ -772,6 +866,9 @@ export default function CaseDetail() {
           <div style={{ fontSize: 11, fontWeight: 700, color: tone.color }}>{c.overall_risk === 'BLOCKED' ? 'HIGH' : c.overall_risk_score ? tone.label : 'PENDING'}</div>
         </div>
       </div>
+
+      {/* Current state → next action → responsible role */}
+      <NextActionBanner state={c.state} lang={lang} />
 
       {/* Main 2-column body */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 0, padding: '20px', alignItems: 'start', maxWidth: 1400 }}>
