@@ -302,6 +302,107 @@ function mergeFields(base, next) {
   return [...byField.values()];
 }
 
+/* ─── Declaration gate ──────────────────────────────────────
+   Presents blocking compliance declarations one at a time in a clear,
+   background-coloured card. The officer records each one and advances to
+   the next with "Approve & Continue"; a green summary shows when all are done. */
+const DECLARATION_PALETTE = {
+  danger:  { bg: 'var(--cd-status-blocked-bg)', border: 'var(--cd-status-blocked-border)', fg: 'var(--cd-status-blocked-text)', accent: '#F87171' },
+  warning: { bg: 'var(--cd-status-pending-bg)', border: 'var(--cd-status-pending-border)', fg: 'var(--cd-status-pending-text)', accent: '#FBBF24' },
+};
+
+function DeclarationGate({ declarations, acknowledgements, setAcknowledgements }) {
+  const active = (declarations || []).filter(Boolean);
+  const isDone = (d) => d.type === 'checkbox'
+    ? Boolean(acknowledgements[d.field])
+    : Boolean(String(acknowledgements[d.field] || '').trim());
+
+  const current = active.find((d) => !isDone(d));
+  const [draft, setDraft] = useState('');
+  const [checked, setChecked] = useState(false);
+  useEffect(() => { setDraft(''); setChecked(false); }, [current?.field]);
+
+  if (active.length === 0) return null;
+
+  const doneCount = active.filter(isDone).length;
+  const total = active.length;
+  const currentIndex = current ? active.indexOf(current) : total;
+  const remainingAfter = total - doneCount - 1;
+  const valid = current ? (current.type === 'checkbox' ? checked : draft.trim().length > 0) : true;
+  const palette = DECLARATION_PALETTE[current?.severity] || DECLARATION_PALETTE.warning;
+
+  function approve() {
+    if (!current || !valid) return;
+    setAcknowledgements((c) => ({ ...c, [current.field]: current.type === 'checkbox' ? true : draft.trim() }));
+  }
+
+  return (
+    <div style={{ marginBottom: 16, border: '1px solid var(--cd-border-default)', borderRadius: 'var(--cd-radius-lg, 12px)', background: 'var(--cd-bg-surface)', overflow: 'hidden' }}>
+      {/* Header + progress */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderBottom: '1px solid var(--cd-border-subtle)', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)' }}>
+          Compliance Declarations
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 5 }}>
+            {active.map((d, i) => {
+              const done = isDone(d);
+              const isCurrent = d === current;
+              return <span key={d.field} title={d.title} style={{ width: 9, height: 9, borderRadius: '50%', background: done ? '#34D399' : isCurrent ? (DECLARATION_PALETTE[d.severity] || DECLARATION_PALETTE.warning).accent : 'var(--cd-border-default)', boxShadow: isCurrent ? `0 0 0 3px ${(DECLARATION_PALETTE[d.severity] || DECLARATION_PALETTE.warning).accent}33` : 'none' }} />;
+            })}
+          </div>
+          <span style={{ fontSize: 11, color: 'var(--cd-text-secondary)', fontFamily: 'var(--cd-font-mono)' }}>
+            <b style={{ color: doneCount === total ? '#34D399' : 'var(--cd-text-primary)' }}>{doneCount}</b> / {total} recorded
+          </span>
+        </div>
+      </div>
+
+      {current ? (
+        <div style={{ padding: 16 }}>
+          <div style={{ fontSize: 11, color: 'var(--cd-text-muted)', fontFamily: 'var(--cd-font-mono)', marginBottom: 8 }}>
+            Declaration {currentIndex + 1} of {total}
+          </div>
+          <div style={{ padding: 14, borderRadius: 'var(--cd-radius-md, 8px)', background: palette.bg, border: `1px solid ${palette.border}` }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, color: palette.fg, marginBottom: 6 }}>
+              <span>⚠</span><span>{current.title}</span>
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--cd-text-secondary)', lineHeight: 1.6, margin: '0 0 12px' }}>{current.body}</p>
+
+            {current.type === 'checkbox' ? (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '12px 14px', borderRadius: 'var(--cd-radius-md, 8px)', background: 'var(--cd-bg-surface)', border: `1px solid ${checked ? palette.accent : 'var(--cd-border-default)'}`, cursor: 'pointer', fontSize: 13, color: 'var(--cd-text-primary)', lineHeight: 1.5 }}>
+                <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} style={{ accentColor: palette.accent, marginTop: 2, flexShrink: 0, width: 16, height: 16 }} />
+                <span>{current.confirmLabel}</span>
+              </label>
+            ) : (
+              <label style={{ display: 'block' }}>
+                <span style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--cd-text-secondary)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{current.fieldLabel} *</span>
+                <textarea
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={current.placeholder}
+                  autoFocus
+                  style={{ width: '100%', minHeight: 80, padding: '10px 12px', borderRadius: 'var(--cd-radius-md, 8px)', background: 'var(--cd-bg-surface)', border: `1px solid ${draft.trim() ? palette.accent : 'var(--cd-border-default)'}`, color: 'var(--cd-text-primary)', fontSize: 13, lineHeight: 1.5, resize: 'vertical', boxSizing: 'border-box', fontFamily: 'var(--cd-font-sans)' }}
+                />
+              </label>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+              <button type="button" onClick={approve} disabled={!valid}
+                style={{ padding: '9px 18px', borderRadius: 'var(--cd-radius-md, 8px)', border: `1px solid ${valid ? palette.accent : 'var(--cd-border-default)'}`, background: valid ? palette.accent : 'var(--cd-bg-surface-raised)', color: valid ? '#1a1a2e' : 'var(--cd-text-muted)', fontWeight: 700, fontSize: 12, cursor: valid ? 'pointer' : 'not-allowed' }}>
+                {remainingAfter > 0 ? `Approve & Continue → (${remainingAfter} left)` : 'Approve Declaration'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px', fontSize: 13, color: 'var(--cd-status-approved-text, #34D399)' }}>
+          <span>✓</span><span>All {total} compliance declaration{total > 1 ? 's' : ''} recorded. You may launch screening.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function NewCase() {
   const navigate = useNavigate();
   const inputRef = useRef(null);
@@ -743,11 +844,38 @@ export default function NewCase() {
             {documentInfo.flags.length > 0 && <div className={`compliance-flags-panel ${requiresComplianceFlagReview ? 'requires-review' : ''}`}><div><strong>⚠ Compliance flags detected — review before submitting</strong><span>These are decision-support indicators and must be verified against the source document.</span></div><div className="compliance-flag-list">{documentInfo.flags.map((flag, index) => <div className="compliance-flag" key={`${flag.flag_type}-${index}`}><span className={`flag-severity flag-${String(flag.severity || 'LOW').toLowerCase()}`}>{flag.severity || 'LOW'}</span><div><strong>{humanize(flag.flag_type)}</strong><p>{flag.description || 'Review this compliance indicator.'}</p>{flag.source_text && <details><summary>Show source text</summary><small>{flag.source_text}</small></details>}</div></div>)}</div>{requiresComplianceFlagReview && <label className="intake-checkbox"><input type="checkbox" checked={complianceFlagsReviewed} onChange={(event) => setComplianceFlagsReviewed(event.target.checked)} /> I have reviewed all high and critical compliance flags</label>}</div>}
             {documentSpecificHeader.length > 0 && <section className="document-specific-fields"><div className="intake-section-title"><span>V6</span><div><h2>{humanize(documentInfo.type || 'Document')} fields</h2><p>Additional fields detected for this document type. Confirm them against the source document.</p></div></div><div className="intake-field-grid">{documentSpecificHeader.map(([field, value]) => <div className="intake-field-card" key={field}><label className="field-label">{humanize(field)}<input className="field" value={extractedValue(value)} readOnly /></label>{value?.source_text && <details><summary>Source text</summary><p>{value.source_text}</p></details>}</div>)}</div></section>}
             {fields.some((item) => item.bilingual_mismatch) && <div className="bilingual-mismatch-banner"><strong>⚠ Bilingual mismatch detected</strong><span>Arabic and English versions of one or more fields differ. Review carefully.</span></div>}
-            {exporterMismatch && <div className="intake-validation-alert warning"><strong>⚠ Exporter name mismatch</strong><span>The exporter on this document is “{values.exporter_name}” but your registered company is “{intake.validation.tenant_company_name}”.</span><label><input type="checkbox" checked={acknowledgements.exporter} onChange={(event) => setAcknowledgements((current) => ({ ...current, exporter: event.target.checked }))} /> I confirm I am authorised to submit this transaction on behalf of the named exporter</label></div>}
-            {duplicateDocument && !acknowledgements.duplicateDocumentReason.trim() && <div className="intake-validation-alert danger"><strong>⚠ Duplicate document detected</strong><span>This document was previously uploaded in Case {duplicateDocument.case_ref}.</span><label>Reason for resubmission<input className="field" required value={acknowledgements.duplicateDocumentReason} onChange={(event) => setAcknowledgements((current) => ({ ...current, duplicateDocumentReason: event.target.value }))} /></label></div>}
-            {duplicateDocument && acknowledgements.duplicateDocumentReason.trim() && <div style={{marginBottom:8,padding:'8px 12px',background:'var(--cd-status-approved-bg)',border:'1px solid var(--cd-status-approved-border)',borderRadius:'var(--cd-radius-md)',fontSize:12,color:'var(--cd-status-approved-text)'}}>✓ Duplicate document reason recorded</div>}
-            {duplicateInvoice && <div className="intake-validation-alert danger"><strong>⚠ Invoice number already used</strong><span>Invoice {values.invoice_number} was used in Case {duplicateInvoice.case_ref}.</span><label>Reason for correction or amendment<input className="field" required value={acknowledgements.duplicateInvoiceReason} onChange={(event) => setAcknowledgements((current) => ({ ...current, duplicateInvoiceReason: event.target.value }))} /></label></div>}
-            {shipDateWarning && <div className="intake-validation-alert warning"><strong>⚠ Confirm ship date</strong><span>The ship date ({values.ship_date}) is {shipDateAge > 90 ? `${shipDateAge} days in the past` : 'more than a year away'}.</span><label><input type="checkbox" checked={acknowledgements.shipDate} onChange={(event) => setAcknowledgements((current) => ({ ...current, shipDate: event.target.checked }))} /> I confirm this ship date is correct</label></div>}
+            <DeclarationGate
+              acknowledgements={acknowledgements}
+              setAcknowledgements={setAcknowledgements}
+              declarations={[
+                exporterMismatch && {
+                  field: 'exporter', type: 'checkbox', severity: 'warning',
+                  title: 'Exporter name mismatch',
+                  body: `The exporter on this document is “${values.exporter_name}” but your registered company is “${intake?.validation?.tenant_company_name}”.`,
+                  confirmLabel: 'I confirm I am authorised to submit this transaction on behalf of the named exporter.',
+                },
+                duplicateDocument && {
+                  field: 'duplicateDocumentReason', type: 'reason', severity: 'danger',
+                  title: 'Duplicate document detected',
+                  body: `This document was previously uploaded in Case ${duplicateDocument.case_ref}.`,
+                  fieldLabel: 'Reason for resubmission',
+                  placeholder: 'Explain why this document is being submitted again…',
+                },
+                duplicateInvoice && {
+                  field: 'duplicateInvoiceReason', type: 'reason', severity: 'danger',
+                  title: 'Invoice number already used',
+                  body: `Invoice ${values.invoice_number} was used in Case ${duplicateInvoice.case_ref}.`,
+                  fieldLabel: 'Reason for correction or amendment',
+                  placeholder: 'Explain the correction or amendment…',
+                },
+                shipDateWarning && {
+                  field: 'shipDate', type: 'checkbox', severity: 'warning',
+                  title: 'Confirm ship date',
+                  body: `The ship date (${values.ship_date}) is ${shipDateAge > 90 ? `${shipDateAge} days in the past` : 'more than a year away'}.`,
+                  confirmLabel: 'I confirm this ship date is correct.',
+                },
+              ]}
+            />
 
             {/* Avg confidence ribbon */}
             {fields.some(f => f.confidence_score > 0) && (() => {
