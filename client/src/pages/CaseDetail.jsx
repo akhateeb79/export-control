@@ -161,6 +161,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 1,
       name: isAr ? 'استخراج المستندات' : 'Document Extraction & Manifest Parser',
+      short: isAr ? 'المستندات' : 'Documents',
       status: payload?.documents?.length > 0 || c.document_count > 0 ? 'completed' : 'waiting',
       confidence: payload?.documents?.length > 0 ? 98 : null,
       summary: isAr ? `${payload?.documents?.length || c.document_count || 0} مستند(ات)` : `${payload?.documents?.length || c.document_count || 0} document(s) parsed`,
@@ -174,6 +175,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 2,
       name: isAr ? 'فحص العقوبات والأشخاص المرفوضين' : 'Sanctions & Denied Persons Screening',
+      short: isAr ? 'العقوبات' : 'Sanctions',
       gate: c.state === 'SCREENING_REVIEW' ? 'active' : 'gate',
       gateRole: 'COMPLIANCE_OFFICER',
       status: stateFor(hasScreening),
@@ -190,6 +192,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 3,
       name: isAr ? 'تصنيف المنتجات (ECCN/HS)' : 'Product Classification (ECCN/HS/NCL)',
+      short: isAr ? 'التصنيف' : 'Classification',
       status: stateFor(hasClass),
       confidence: hasClass ? (classifications[0]?.confidence_score ? Math.round(classifications[0].confidence_score * 100) : 91) : null,
       summary: hasClass
@@ -202,6 +205,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 4,
       name: isAr ? 'تقييم العناية الواجبة للمستخدم النهائي' : 'End-User Due Diligence Assessment',
+      short: isAr ? 'المستخدم النهائي' : 'End-User DD',
       status: stateFor(hasAssess),
       confidence: hasAssess ? (assessments[0]?.risk_level === 'HIGH' ? 78 : 94) : null,
       summary: hasAssess ? `Risk: ${assessments[0]?.risk_level || '—'}` : (isAr ? 'بانتظار التقييم' : 'Assessment pending'),
@@ -210,6 +214,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 5,
       name: isAr ? 'تقييم الاستخدام النهائي والانتشار' : 'End-Use & Proliferation Risk Assessment',
+      short: isAr ? 'الاستخدام النهائي' : 'End-Use Risk',
       status: stateFor(hasEndUse),
       confidence: hasEndUse ? (assessments[1]?.risk_level === 'HIGH' ? 81 : 96) : null,
       summary: hasEndUse ? `Risk: ${assessments[1]?.risk_level || '—'}` : (isAr ? 'بانتظار التقييم' : 'Assessment pending'),
@@ -218,6 +223,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 6,
       name: isAr ? 'كشف العلامات الحمراء والتحويل' : 'Red Flag & Diversion Risk Detection',
+      short: isAr ? 'العلامات الحمراء' : 'Red Flags',
       status: stateFor(hasRedFlag),
       confidence: hasRedFlag ? 89 : null,
       summary: hasRedFlag ? `${eval_?.red_flags?.length || 0} concern(s) identified` : (isAr ? 'بانتظار التحليل' : 'Red flag analysis pending'),
@@ -226,6 +232,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 7,
       name: isAr ? 'فحص بند الشمول والانتشار النووي' : 'Catch-All & Proliferation Clause Screening',
+      short: isAr ? 'بند الشمول' : 'Catch-All',
       status: stateFor(hasCatchAll),
       confidence: hasCatchAll ? 93 : null,
       summary: hasCatchAll ? String(c.catch_all_assessment).slice(0, 80) : (isAr ? 'بانتظار الفحص' : 'Catch-all screening pending'),
@@ -234,6 +241,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 8,
       name: isAr ? 'تقييم متطلبات رخصة التصدير' : 'Export Licence Requirement Assessment',
+      short: isAr ? 'الترخيص' : 'Licence',
       status: stateFor(hasLicence),
       confidence: hasLicence ? (payload?.licence?.licence_outcome === 'NO_LICENCE_REQUIRED' ? 97 : 85) : null,
       summary: hasLicence ? `Outcome: ${payload.licence.licence_outcome || '—'}` : (isAr ? 'بانتظار التقييم' : 'Licence assessment pending'),
@@ -244,6 +252,7 @@ function buildAgentConfig(payload, lang) {
     {
       id: 9,
       name: isAr ? 'درجة المخاطر الموحدة والتوصية' : 'Unified Risk Score & Recommendation',
+      short: isAr ? 'التوصية' : 'Recommendation',
       gate: ['PENDING_DECISION', 'AWAITING_CECO_REVIEW'].includes(c.state) ? 'active' : 'gate',
       gateRole: c.state === 'AWAITING_CECO_REVIEW' ? 'COMPLIANCE_ADMIN' : 'COMPLIANCE_OFFICER',
       status: stateFor(hasRec),
@@ -275,10 +284,11 @@ function Stepper({ agents, lang }) {
           <b style={{ color: done === 9 ? '#34D399' : 'var(--cd-text-primary)' }}>{done}</b> / 9 {lang === 'ar' ? 'مكتمل' : 'complete'}
         </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
         {agents.map((a, i) => {
           const isGate = Boolean(a.gate);
           const gateActive = a.gate === 'active';
+          const isLast = i === agents.length - 1;
           // A human gate gets a violet ring (amber + pulsing when it is the step
           // awaiting action right now) so the two manual steps stand out from the
           // automated agents.
@@ -293,26 +303,36 @@ function Stepper({ agents, lang }) {
             : a.status === 'running' ? 'rgba(251,191,36,0.12)'
             : 'var(--cd-bg-surface-raised)';
           const title = isGate ? `${a.name} — human gate (${a.gateRole})` : a.name;
+          const nameColor = gateActive ? '#FBBF24' : isGate ? '#A78BFA' : a.status === 'completed' ? 'var(--cd-text-secondary)' : 'var(--cd-text-muted)';
+          // Connector segments on each side of the node colour green once the
+          // node to their left is complete.
+          const leftDone  = i > 0 && agents[i - 1].status === 'completed';
+          const rightDone = a.status === 'completed';
           return (
-            <div key={a.id} style={{ display: 'flex', alignItems: 'center', flex: i < agents.length - 1 ? 1 : '0 0 auto' }}>
-              <div title={title} style={{
-                position: 'relative', width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                background: bg,
-                border: `${isGate ? 2 : 1}px solid ${ring}`,
-                boxShadow: gateActive ? '0 0 0 3px rgba(251,191,36,0.18)' : 'none',
-              }}>
-                {isGate && a.status !== 'completed'
-                  ? <UserCheck size={14} style={{ color: gateActive ? '#FBBF24' : '#A78BFA' }} />
-                  : <StepIcon status={a.status} />}
-                {isGate && (
-                  <span style={{ position: 'absolute', top: -4, right: -4, width: 12, height: 12, borderRadius: '50%', background: gateActive ? '#FBBF24' : '#A78BFA', color: '#1a1a2e', fontSize: 7, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--cd-font-mono)' }}>
-                    {a.gate === 'active' ? '!' : '•'}
-                  </span>
-                )}
+            <div key={a.id} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+                <div style={{ flex: 1, height: 2, background: i === 0 ? 'transparent' : (leftDone ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)') }} />
+                <div title={title} style={{
+                  position: 'relative', width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                  background: bg,
+                  border: `${isGate ? 2 : 1}px solid ${ring}`,
+                  boxShadow: gateActive ? '0 0 0 3px rgba(251,191,36,0.18)' : 'none',
+                }}>
+                  {isGate && a.status !== 'completed'
+                    ? <UserCheck size={14} style={{ color: gateActive ? '#FBBF24' : '#A78BFA' }} />
+                    : <StepIcon status={a.status} />}
+                  {isGate && (
+                    <span style={{ position: 'absolute', top: -4, right: -4, width: 12, height: 12, borderRadius: '50%', background: gateActive ? '#FBBF24' : '#A78BFA', color: '#1a1a2e', fontSize: 7, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--cd-font-mono)' }}>
+                      {a.gate === 'active' ? '!' : '•'}
+                    </span>
+                  )}
+                </div>
+                <div style={{ flex: 1, height: 2, background: isLast ? 'transparent' : (rightDone ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)') }} />
               </div>
-              {i < agents.length - 1 && (
-                <div style={{ flex: 1, height: 2, margin: '0 3px', background: a.status === 'completed' ? 'rgba(52,211,153,0.4)' : 'var(--cd-border-default)' }} />
-              )}
+              <div style={{ marginTop: 6, fontSize: 10, fontWeight: 800, fontFamily: 'var(--cd-font-mono)', color: nameColor, lineHeight: 1 }}>{a.id}</div>
+              <div title={a.name} style={{ marginTop: 3, fontSize: 9, textAlign: 'center', color: nameColor, lineHeight: 1.25, maxWidth: '100%', padding: '0 2px', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                {a.short || a.name}
+              </div>
             </div>
           );
         })}
