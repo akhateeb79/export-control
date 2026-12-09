@@ -477,6 +477,10 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
   function registryFilters(request) {
     const params = [request.auth.tenant_id];
     const clauses = ['c.tenant_id = $1'];
+    // Archived cases are hidden from the registry unless explicitly requested.
+    if (String(request.query.include_archived) !== 'true') {
+      clauses.push('c.archived_at IS NULL');
+    }
     if (request.query.q) {
       params.push(`%${String(request.query.q).trim()}%`);
       const placeholder = `$${params.length}`;
