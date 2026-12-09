@@ -1130,6 +1130,26 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     const caseRecord = result.rows[0];
     if (!caseRecord) throw new ApiError(404, 'NOT_FOUND');
     if (caseRecord.state !== 'DRAFT') throw new ApiError(409, 'VALIDATION_FAILED', { state: caseRecord.state });
+    // Pre-flight the mandatory-fields guard so an incomplete case returns a clear
+    // list of what is missing instead of an opaque IMMUTABLE_RULE / WORKFLOW_GUARD.
+    const completeness = await client.query(
+      `SELECT
+         (SELECT count(*)::int FROM case_parties  WHERE case_id = $1 AND tenant_id = $2) AS party_count,
+         (SELECT count(*)::int FROM case_products WHERE case_id = $1 AND tenant_id = $2) AS product_count`,
+      [caseRecord.id, request.auth.tenant_id]
+    );
+    const endUse = String(caseRecord.stated_end_use || '').trim();
+    const missing = [];
+    if (!String(caseRecord.destination_country || '').trim()) missing.push('destination country');
+    if (!endUse || endUse.toUpperCase() === 'PENDING DOCUMENT REVIEW') missing.push('declared end use');
+    if (completeness.rows[0].party_count === 0) missing.push('at least one declared party');
+    if (completeness.rows[0].product_count === 0) missing.push('at least one product');
+    if (missing.length > 0) {
+      throw new ApiError(409, 'CASE_INCOMPLETE', {
+        missing,
+        hint: 'Complete document review (Case Intake Wizard) or use Amend to add these before submitting.'
+      });
+    }
     await assertSystemTransition(client, caseRecord, 'SCREENING');
     await client.query(`UPDATE compliance_cases SET state = 'SCREENING' WHERE id = $1`, [caseRecord.id]);
     response.locals.result = {
