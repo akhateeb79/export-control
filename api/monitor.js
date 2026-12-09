@@ -9,6 +9,44 @@ const { AGENTS, TERMINAL_STATES, loadCaseMonitorData } = require('../src/service
 const MONITOR_ROLES = ['COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'SUPER_ADMIN'];
 const activeStreams = new Map();
 
+// Shared LISTEN connection — one pg client for all monitor streams, never returned to pool.
+let sharedListener = null;
+const channelSubscribers = new Map(); // channel -> Set of callbacks
+
+async function ensureSharedListener(pool) {
+  if (sharedListener) return sharedListener;
+  sharedListener = await pool.connect();
+  sharedListener.on('notification', (msg) => {
+    const subs = channelSubscribers.get(msg.channel);
+    if (subs) for (const cb of subs) cb(msg);
+  });
+  sharedListener.on('error', (err) => {
+    console.error('[monitor] shared listener error, reconnecting:', err.message);
+    sharedListener = null;
+    channelSubscribers.clear();
+  });
+  return sharedListener;
+}
+
+async function subscribeChannel(pool, channel, callback) {
+  const listener = await ensureSharedListener(pool);
+  if (!channelSubscribers.has(channel)) {
+    channelSubscribers.set(channel, new Set());
+    await listener.query(`LISTEN "${channel}"`).catch(() => {});
+  }
+  channelSubscribers.get(channel).add(callback);
+}
+
+async function unsubscribeChannel(channel, callback) {
+  const subs = channelSubscribers.get(channel);
+  if (!subs) return;
+  subs.delete(callback);
+  if (subs.size === 0) {
+    channelSubscribers.delete(channel);
+    sharedListener?.query(`UNLISTEN "${channel}"`).catch(() => {});
+  }
+}
+
 function channelFor(caseId) {
   if (!/^[0-9a-f-]{36}$/i.test(caseId)) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['case_id'] });
   return `case_monitor_${caseId}`;
@@ -147,8 +185,7 @@ function closeStream(stream) {
   if (stream.closeReason) {
     try { sendSse(stream.response, 'stream_closed', { reason: stream.closeReason, final_state: stream.finalState || null }); } catch { /* client disconnected */ }
   }
-  stream.listener.removeListener('notification', stream.onNotification);
-  stream.listener.query(`UNLISTEN "${stream.channel}"`).catch(() => {}).finally(() => stream.listener.release());
+  void unsubscribeChannel(stream.channel, stream.onNotification);
   activeStreams.delete(stream.key);
   stream.cleanup?.();
   if (!stream.response.writableEnded) stream.response.end();
@@ -274,8 +311,6 @@ function monitorRouter({ middleware, pool }) {
       oldest.closeReason = 'connection_limit_reached';
       closeStream(oldest);
     }
-    const listener = await pool.connect();
-    await listener.query(`LISTEN "${channel}"`);
     const tenantId = snapshot.tenant_id || request.auth.tenant_id;
     await registerMonitorSession(pool, request, { tenantId, caseId: request.params.id, clientId });
     response.status(200).set({
@@ -286,7 +321,7 @@ function monitorRouter({ middleware, pool }) {
       'Access-Control-Allow-Origin': request.get('origin') || '*'
     });
     response.flushHeaders?.();
-    const stream = { key, channel, listener, response, connectedAt: Date.now(), closed: false, heartbeat: null, onNotification: null, tenantId, caseId: request.params.id, clientId };
+    const stream = { key, channel, response, connectedAt: Date.now(), closed: false, heartbeat: null, onNotification: null, tenantId, caseId: request.params.id, clientId };
     stream.cleanup = () => { void disconnectMonitorSession(pool, request, stream); };
     stream.onNotification = (message) => {
       if (message.channel !== channel || stream.closed) return;
@@ -301,7 +336,7 @@ function monitorRouter({ middleware, pool }) {
         closeStream(stream);
       }
     };
-    listener.on('notification', stream.onNotification);
+    await subscribeChannel(pool, channel, stream.onNotification);
     activeStreams.set(key, stream);
     response.write('retry: 3000\n\n');
     sendSse(response, 'snapshot', snapshot);
