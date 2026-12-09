@@ -175,7 +175,7 @@ async function orchestrate(caseId, tenantId, pgClient, services = {}) {
               AND NOT EXISTS (
                 SELECT 1 FROM screening_review_decisions d
                  WHERE d.case_id = sr.case_id AND d.party_id = sr.party_id
-                   AND d.matched_entry_id = sr.matched_entry_id AND d.source_code = sr.source_code
+                   AND d.source_code = sr.source_code
                    AND d.decision = 'FALSE_POSITIVE_CONFIRMED')) AS unresolved,
             COUNT(*) AS total
            FROM screening_results sr
