@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { apiFetch, apiFetchRaw } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import ProductECCN from './admin/ProductECCN';
 import DataManagement from './admin/DataManagement';
 import UaeControlList from './admin/UaeControlList';
@@ -345,7 +346,7 @@ export default function AdminDashboard({ session, onSignOut }) {
       const result = await Promise.all(requestMap(target).map(async ([key, path]) => [key, await apiFetch(path)]));
       setData((prev) => ({ ...prev, ...Object.fromEntries(result) }));
     } catch (err) {
-      setError(err.body?.error?.message || err.body?.error?.code || err.message);
+      setError(errorMessage(err));
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -360,19 +361,19 @@ export default function AdminDashboard({ session, onSignOut }) {
   async function action(cb, message = 'Changes saved.') {
     setError(''); setNotice('');
     try { await cb(); setNotice(message); await load(section); }
-    catch (err) { setError(err.body?.error?.message || err.body?.error?.code || err.message); }
+    catch (err) { setError(errorMessage(err)); }
   }
 
   async function generateIntelligence() {
     setLoading(true); setError(''); setNotice('');
     try { await apiFetch('/api/v1/intelligence/generate', { method: 'POST' }); setNotice('Intelligence report generated.'); await load('intelligence'); }
-    catch (err) { setError(err.body?.error?.message || err.body?.error?.code || err.message); }
+    catch (err) { setError(errorMessage(err)); }
     finally { setLoading(false); }
   }
 
   async function viewIntelligenceReport(reportId) {
     try { const result = await apiFetch(`/api/v1/intelligence/${reportId}`); setData((prev) => ({ ...prev, intelligence: result })); }
-    catch (err) { setError(err.body?.error?.message || err.body?.error?.code || err.message); }
+    catch (err) { setError(errorMessage(err)); }
   }
 
   async function downloadIntelligencePdf(reportId) {

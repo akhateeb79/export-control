@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import { getSession } from '../lib/auth';
 
 const initial = {
@@ -50,7 +51,7 @@ export default function Parties() {
       await load();
       setState({ busy: false, error: '' });
     } catch (error) {
-      setState({ busy: false, error: error.body?.error?.code || error.message });
+      setState({ busy: false, error: errorMessage(error) });
     }
   }
 
@@ -67,7 +68,7 @@ export default function Parties() {
       await load();
       setState((previous) => ({ ...previous, importing: false, error: `${result.imported || 0} parties imported.` }));
     } catch (error) {
-      setState((previous) => ({ ...previous, importing: false, error: error.body?.error?.code || error.message }));
+      setState((previous) => ({ ...previous, importing: false, error: errorMessage(error) }));
     }
   }
 

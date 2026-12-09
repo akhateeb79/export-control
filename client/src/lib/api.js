@@ -1,4 +1,5 @@
 import { clearSession, setSession } from './auth';
+import { errorMessage } from './errorMessage';
 
 const AUTH_PATHS = ['/api/v1/auth/login', '/api/v1/auth/mfa/verify', '/api/v1/auth/refresh', '/api/v1/auth/session', '/api/v1/auth/logout'];
 let refreshPromise = null;
@@ -60,12 +61,22 @@ export async function apiFetchRaw(path, options = {}, allowRefresh = true) {
 }
 
 export async function apiFetch(path, options = {}, allowRefresh = true) {
-  const response = await apiFetchRaw(path, options, allowRefresh);
+  let response;
+  try {
+    response = await apiFetchRaw(path, options, allowRefresh);
+  } catch (networkError) {
+    // fetch() rejected (offline, DNS, CORS, aborted) — give a readable message.
+    const error = new Error(errorMessage({ status: 0 }));
+    error.status = 0;
+    error.cause = networkError;
+    throw error;
+  }
   const body = await parseBody(response);
   if (!response.ok) {
-    const error = new Error(body?.error?.code || body?.error || `Request failed (${response.status})`);
+    const error = new Error(errorMessage({ body, status: response.status }));
     error.status = response.status;
     error.body = body;
+    error.code = (body && typeof body.error === 'object' ? body.error.code : body?.error) || null;
     throw error;
   }
   return body;

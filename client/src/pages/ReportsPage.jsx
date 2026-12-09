@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch, apiFetchRaw } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import RadarChart from '../components/RadarChart';
 
 const CRITERIA = ['Management Commitment', 'Risk Analysis', 'Organisation & Responsibilities', 'Human Resources & Reliability', 'Workflow Management', 'Record Keeping & Monitoring', 'Staff Training', 'ICP Audit', 'Physical Security & IT Security'];
@@ -49,13 +50,13 @@ export default function ReportsPage({ session }) {
         const result = await apiFetch(`/api/v1/reports/${endpoint}?period_start=${period.start}&period_end=${period.end}`);
         setData((current) => ({ ...current, [target]: result }));
       }
-    } catch (requestError) { setError(requestError.body?.error?.message || requestError.message); } finally { setLoading(false); }
+    } catch (requestError) { setError(errorMessage(requestError)); } finally { setLoading(false); }
   }, [period, tab]);
   useEffect(() => { load(); }, [load]);
 
   async function generate() {
     setLoading(true); setError(''); setNotice('');
-    try { const report = await apiFetch('/api/v1/reports/bafa-icp', { method: 'POST', body: JSON.stringify({ period_start: period.start, period_end: period.end }) }); setData((current) => ({ ...current, bafa: report })); setNotice('BAFA ICP report generated.'); } catch (requestError) { setError(requestError.body?.error?.message || requestError.message); } finally { setLoading(false); }
+    try { const report = await apiFetch('/api/v1/reports/bafa-icp', { method: 'POST', body: JSON.stringify({ period_start: period.start, period_end: period.end }) }); setData((current) => ({ ...current, bafa: report })); setNotice('BAFA ICP report generated.'); } catch (requestError) { setError(errorMessage(requestError)); } finally { setLoading(false); }
   }
   async function download(path, name) {
     try { const response = await apiFetchRaw(path); if (!response.ok) throw new Error(`Download failed (${response.status})`); const link = document.createElement('a'); link.href = URL.createObjectURL(await response.blob()); link.download = name; link.click(); URL.revokeObjectURL(link.href); setNotice(`${name} downloaded.`); } catch (requestError) { setError(requestError.message); }

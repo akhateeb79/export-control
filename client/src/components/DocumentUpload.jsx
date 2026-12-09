@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 
 const FIELD_LABELS = {
   exporter_name: 'Exporter name',
@@ -85,7 +86,7 @@ export default function DocumentUpload({ caseId, onApplied }) {
       await load();
       setState({ busy: '', error: '', message: '' });
     } catch (error) {
-      setState({ busy: '', error: error.body?.error?.code || error.message, message: '' });
+      setState({ busy: '', error: errorMessage(error), message: '' });
     }
   }
 
@@ -99,7 +100,7 @@ export default function DocumentUpload({ caseId, onApplied }) {
         : item));
       setState({ busy: '', error: '', message: '' });
     } catch (error) {
-      setState({ busy: '', error: error.body?.error?.code || error.message, message: '' });
+      setState({ busy: '', error: errorMessage(error), message: '' });
     }
   }
 
@@ -134,7 +135,7 @@ export default function DocumentUpload({ caseId, onApplied }) {
       await onApplied?.();
       setState({ busy: '', error: '', message: `${count} field${count === 1 ? '' : 's'} applied to case` });
     } catch (error) {
-      setState({ busy: '', error: error.body?.error?.code || error.message, message: '' });
+      setState({ busy: '', error: errorMessage(error), message: '' });
     }
   }
 

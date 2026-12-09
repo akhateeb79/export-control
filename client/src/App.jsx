@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { clearSession, getSession, setSession } from './lib/auth';
 import { apiFetch, bootstrapSession, logout } from './lib/api';
+import { errorMessage } from './lib/errorMessage';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import Login from './pages/Login';
@@ -47,7 +48,7 @@ function RetentionAcknowledgement({ onSessionUpdate }) {
       const result = await apiFetch('/api/v1/tenants/retention-acknowledge', { method: 'POST' });
       if (result?.user) onSessionUpdate(setSession(result.user));
     } catch (requestError) {
-      setError(requestError.body?.error?.message || requestError.message);
+      setError(errorMessage(requestError));
     } finally { setBusy(false); }
   }
   return (

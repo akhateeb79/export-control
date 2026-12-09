@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Clock, CheckCircle2, AlertOctagon } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import CountryCombobox from '../components/CountryCombobox';
 
 function toIsoCountry(name) {
@@ -589,7 +590,7 @@ export default function NewCase() {
             : ['ENTITLEMENT_DENIED', 'SUBSCRIPTION_SUSPENDED'].includes(responseCode) ? 'DOCUMENT_INTAKE_NOT_INCLUDED'
             : responseCode || 'AGENT_MODEL_ERROR';
           setFile(f);
-          setUploadState({ busy: false, phase: '', error: error.body?.error?.message || error.body?.error?.code || error.message, extractionFailed: true, failureCode, failureReason: error.body?.error?.message || error.message });
+          setUploadState({ busy: false, phase: '', error: errorMessage(error), extractionFailed: true, failureCode, failureReason: errorMessage(error) });
           return;
         }
       }
@@ -682,10 +683,7 @@ export default function NewCase() {
       setStep(3);
       setSubmitState({ busy: false, error: '' });
     } catch (error) {
-      const errBody = error.body?.error || {};
-      console.error('CONFIRM-INTAKE ERROR:', JSON.stringify(error.body, null, 2));
-      const fieldList = Array.isArray(errBody.fields) ? ` (fields: ${errBody.fields.join(', ')})` : '';
-      setSubmitState({ busy: false, error: (errBody.message || errBody.code || error.message || 'Submission failed') + fieldList });
+      setSubmitState({ busy: false, error: errorMessage(error) });
     }
   }
 

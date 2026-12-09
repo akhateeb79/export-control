@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, apiFetchRaw } from '../../lib/api';
+import { errorMessage } from '../../lib/errorMessage';
 
 const REASONS = ['NS', 'MT', 'AT', 'RS', 'CC', 'EI', 'SI'];
 const OPERATORS = ['GT', 'GTE', 'LT', 'LTE', 'EQ', 'RANGE'];
@@ -120,7 +121,7 @@ export default function ProductECCN() {
         setProducts(result.products || []);
       }
     } catch (requestError) {
-      setError(requestError.body?.error?.message || requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     } finally {
       setLoading(false);
     }
@@ -147,7 +148,7 @@ export default function ProductECCN() {
       await load();
       return result;
     } catch (requestError) {
-      setError(requestError.body?.error?.message || requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
       return null;
     }
   }
@@ -169,7 +170,7 @@ export default function ProductECCN() {
       const result = await apiFetch(`/api/v1/admin/eccn/${encodeURIComponent(entry.id)}/parameters`);
       setParameters(result.parameters || []);
     } catch (requestError) {
-      setError(requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     }
   }
 
@@ -203,7 +204,7 @@ export default function ProductECCN() {
       const result = await apiFetch(`/api/v1/admin/eccn/${encodeURIComponent(selectedEntry.id)}/parameters`);
       setParameters(result.parameters || []);
     } catch (requestError) {
-      setError(requestError.body?.error?.message || requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     }
   }
 
@@ -260,7 +261,7 @@ export default function ProductECCN() {
       setImportState({ csv, ...preview, result: null, fileName: file.name });
       setDrawer('import');
     } catch (requestError) {
-      setError(requestError.body?.error?.message || requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     } finally {
       setLoading(false);
     }
@@ -300,7 +301,7 @@ export default function ProductECCN() {
       setSelectedProduct(result.product);
       setProductHistory(result.classification_history || []);
     } catch (requestError) {
-      setError(requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     }
   }
 

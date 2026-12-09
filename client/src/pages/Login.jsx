@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { login, verifyMfa } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import { setSession } from '../lib/auth';
 import { useTranslation } from 'react-i18next';
 import { ShieldCheck, AlertTriangle, ArrowRight, Fingerprint, Globe } from 'lucide-react';
@@ -51,7 +52,7 @@ export default function Login({ onAuthenticated }) {
       const session = setSession(result.user);
       onAuthenticated(session);
     } catch (requestError) {
-      setError(requestError.body?.error?.code || (isAr ? 'بيانات الدخول غير صحيحة.' : 'Unable to sign in with those credentials.'));
+      setError(isAr ? 'بيانات الدخول غير صحيحة.' : errorMessage(requestError));
     } finally {
       setBusy(false);
     }

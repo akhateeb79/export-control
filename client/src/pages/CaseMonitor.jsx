@@ -8,6 +8,7 @@ import {
   Cpu, ShieldCheck, Layers
 } from 'lucide-react';
 import { apiFetch, apiFetchRaw } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 
 /* ─── constants ────────────────────────────────────────── */
 const EVENT_NAMES = ['snapshot','agent_started','agent_completed','agent_failed','agent_retrying','state_changed','case_blocked','recommendation_ready','actions_generated','ceco_gate_triggered','heartbeat','stream_closed'];
@@ -395,7 +396,7 @@ export default function CaseMonitor() {
       const r = await apiFetch(`/api/v1/cases/${id}/monitor/snapshot`);
       setSnapshot(r); setLastUpdated(new Date()); setLoading(false); setLoadError('');
     } catch (e) {
-      setLoading(false); setLoadError(e.body?.error?.message || e.message); setConn('error');
+      setLoading(false); setLoadError(errorMessage(e)); setConn('error');
     }
   }
 

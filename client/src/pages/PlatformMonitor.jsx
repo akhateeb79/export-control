@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Server, Cpu, Activity, RefreshCw, Building2, CheckCircle2, AlertTriangle, Shield, ArrowUpRight } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import StatusBadge from '../components/StatusBadge';
 
 /* ─── constants ────────────────────────────────────────── */
@@ -139,7 +140,7 @@ export default function PlatformMonitor() {
       setMonitor(m);
       setTenants(t.tenants || []);
       setLists(l.lists || []);
-    } catch (e) { setError(e.body?.error?.message || e.message); }
+    } catch (e) { setError(errorMessage(e)); }
     finally { setLoading(false); }
   }
 

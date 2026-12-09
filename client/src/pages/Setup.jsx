@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 
 export default function Setup() {
   const navigate = useNavigate();
@@ -41,7 +42,7 @@ export default function Setup() {
         navigate('/login', { replace: true });
         return;
       }
-      setState({ busy: false, error: error.body?.error?.message || error.body?.error?.code || error.message });
+      setState({ busy: false, error: errorMessage(error) });
     }
   }
 

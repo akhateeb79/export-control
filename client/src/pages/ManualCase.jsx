@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import PartySearch from '../components/PartySearch';
 import CountryCombobox from '../components/CountryCombobox';
 
@@ -57,7 +58,7 @@ export default function ManualCase() {
       const result = await apiFetch('/api/v1/cases', { method: 'POST', body: JSON.stringify(body) });
       navigate(`/cases/${result.case_id}`);
     } catch (error) {
-      setState({ busy: false, error: error.body?.error?.code || error.message });
+      setState({ busy: false, error: errorMessage(error) });
     }
   }
 

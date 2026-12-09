@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 
 function urgencyClass(value) {
   return `recommended-action-${String(value || 'follow_up').toLowerCase()}`;
@@ -21,7 +22,7 @@ function ActionRow({ item, canEdit, onChanged, compact = false }) {
       });
       onChanged();
     } catch (requestError) {
-      setError(requestError.body?.error?.message || requestError.message);
+      setError(errorMessage(requestError));
     } finally { setBusy(false); }
   }
   const overdue = item.overdue || (item.deadline_at && new Date(item.deadline_at) < new Date() && ['OPEN', 'IN_PROGRESS', 'ESCALATED'].includes(item.status));

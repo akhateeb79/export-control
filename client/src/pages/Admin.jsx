@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 
 const ROLES = ['INITIATOR', 'REVIEWER', 'COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'CLIENT_ADMIN', 'API_CLIENT', 'SUPER_ADMIN'];
 
@@ -36,7 +37,7 @@ export default function Admin({ session }) {
       await apiFetch('/api/v1/admin/users', { method: 'POST', body: JSON.stringify(form) });
       setForm({ email: '', role: 'REVIEWER' });
       await load();
-    } catch (requestError) { setError(requestError.body?.error?.code || requestError.message); }
+    } catch (requestError) { setError(errorMessage(requestError)); }
   }
 
   async function deactivate(userId) {
@@ -54,14 +55,14 @@ export default function Admin({ session }) {
         body: JSON.stringify({ role: user.role, status: user.status || 'ACTIVE' })
       });
       await load();
-    } catch (requestError) { setError(requestError.body?.error?.code || requestError.message); }
+    } catch (requestError) { setError(errorMessage(requestError)); }
   }
 
   async function invite(userId) {
     try {
       const result = await apiFetch(`/api/v1/admin/users/${userId}/invite`, { method: 'POST' });
       setOneTime({ label: 'One-time setup link', value: `${window.location.origin}${result.setup_link}` });
-    } catch (requestError) { setError(requestError.body?.error?.code || requestError.message); }
+    } catch (requestError) { setError(errorMessage(requestError)); }
   }
 
   async function createApiClient(event) {
@@ -74,7 +75,7 @@ export default function Admin({ session }) {
       setApiClientEmail('');
       setOneTime({ label: 'API key — copy now; it cannot be shown again', value: result.api_key });
       await load();
-    } catch (requestError) { setError(requestError.body?.error?.code || requestError.message); }
+    } catch (requestError) { setError(errorMessage(requestError)); }
   }
 
   if (!isAdmin) return null;

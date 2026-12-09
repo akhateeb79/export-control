@@ -8,6 +8,7 @@ import {
   RefreshCw, Upload, X, UserCheck, ArrowRight, Cpu
 } from 'lucide-react';
 import { apiFetch, apiFetchRaw } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import { getSession } from '../lib/auth';
 import DocumentUpload from '../components/DocumentUpload';
 import RedFlagPanel from '../components/RedFlagPanel';
@@ -29,28 +30,6 @@ function timeAgo(v) {
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
 }
-// Turn an API error into a sentence a compliance officer can act on, instead of
-// showing a raw code like IMMUTABLE_RULE / CASE_INCOMPLETE.
-function friendlyActionError(e) {
-  const err = e?.body?.error;
-  const code = err?.code || e?.message || 'Request failed';
-  const d = err?.details || {};
-  if (code === 'CASE_INCOMPLETE') {
-    const missing = Array.isArray(d.missing) && d.missing.length ? d.missing.join(', ') : 'required details';
-    return `Cannot submit — this case is still missing: ${missing}. ${d.hint || 'Complete it before submitting.'}`;
-  }
-  if (code === 'IMMUTABLE_RULE') {
-    if (d.rule === 'CONFIRMED_SANCTIONS_MATCH') return 'Blocked — a confirmed sanctions match cannot be overridden.';
-    if (d.rule === 'WORKFLOW_GUARD') return 'Cannot proceed — the case does not yet meet the conditions for this step.';
-    return 'This action is not allowed in the current case state.';
-  }
-  if (code === 'VALIDATION_FAILED') {
-    return d.state ? `Action unavailable in state ${d.state}.` : 'Some required fields are missing or invalid.';
-  }
-  if (code === 'FORBIDDEN') return 'You do not have permission to perform this action.';
-  return typeof code === 'string' ? code.replace(/_/g, ' ').toLowerCase() : 'Request failed';
-}
-
 function riskTone(score) {
   const n = Number(score || 0);
   if (n >= 75) return { color: '#F87171', label: 'HIGH' };
@@ -101,7 +80,7 @@ function useCaseDetail(id) {
   async function runAction(action, path, opts) {
     setAction({ busy: action, error: '' });
     try { await apiFetch(path, opts); await load(); setAction({ busy: '', error: '' }); }
-    catch (e) { setAction({ busy: '', error: friendlyActionError(e) }); }
+    catch (e) { setAction({ busy: '', error: errorMessage(e) }); }
   }
 
   async function amendCase() {
@@ -111,19 +90,19 @@ function useCaseDetail(id) {
     try {
       await apiFetch(`/api/v1/cases/${id}/amend`, { method: 'PATCH', body: JSON.stringify({ reason, ...(dest ? { destination_country: dest.toUpperCase() } : {}) }) });
       await load();
-    } catch (e) { setAction({ busy: '', error: e.body?.error?.code || e.message }); }
+    } catch (e) { setAction({ busy: '', error: errorMessage(e) }); }
   }
 
   async function cloneCase() {
     try { const r = await apiFetch(`/api/v1/cases/${id}/clone`, { method: 'POST', body: '{}' }); window.location.assign(`/cases/${r.case.id}`); }
-    catch (e) { setAction({ busy: '', error: e.body?.error?.code || e.message }); }
+    catch (e) { setAction({ busy: '', error: errorMessage(e) }); }
   }
 
   async function downloadPdf() {
     setPdfBusy(true);
     try {
       const r = await apiFetchRaw(`/api/v1/reports/shipment-summary/${id}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(errorMessage({ status: r.status }));
       const a = document.createElement('a');
       a.href = URL.createObjectURL(await r.blob());
       a.download = `shipment-summary-${payload?.case?.case_ref}.pdf`;

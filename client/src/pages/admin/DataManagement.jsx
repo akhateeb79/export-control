@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiFetch, apiFetchRaw } from '../../lib/api';
+import { errorMessage } from '../../lib/errorMessage';
 
 const GROUPS = [
   {
@@ -107,7 +108,7 @@ export default function DataManagement() {
   useEffect(() => {
     apiFetch('/api/v1/admin/data/meta')
       .then((result) => setMetadata(result.tables || {}))
-      .catch((requestError) => setError(requestError.body?.error?.code || requestError.message));
+      .catch((requestError) => setError(errorMessage(requestError)));
   }, []);
 
   useEffect(() => {
@@ -131,7 +132,7 @@ export default function DataManagement() {
         setRows(result.rows || []);
         setTotal(result.total || 0);
       })
-      .catch((requestError) => setError(requestError.body?.error?.code || requestError.message))
+      .catch((requestError) => setError(errorMessage(requestError)))
       .finally(() => setBusy(false));
   }, [table, metadata, page, debouncedQuery, filters, sort, order]);
 
@@ -144,7 +145,7 @@ export default function DataManagement() {
       setDraft(initialDraft(selectedConfig.editable, result.record));
       setDrawer('detail');
     } catch (requestError) {
-      setError(requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     }
   }
 
@@ -166,7 +167,7 @@ export default function DataManagement() {
       setDetail(null);
       await reload();
     } catch (requestError) {
-      setError(requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     } finally {
       setBusy(false);
     }
@@ -185,7 +186,7 @@ export default function DataManagement() {
       if (!bulk) setDrawer(null);
       await reload();
     } catch (requestError) {
-      setError(requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     }
   }
 
@@ -204,7 +205,7 @@ export default function DataManagement() {
           await apiFetch(`/api/v1/admin/data/${table}/${row.id || row.code}`, { method: 'DELETE', body: JSON.stringify({ confirmation: expected }) });
           deleted += 1;
         } catch (requestError) {
-          failures.push(requestError.body?.error?.code || requestError.message);
+          failures.push(errorMessage(requestError));
         }
       }
       setNotice(`${deleted} of ${selectedRows.length} selected record${selectedRows.length === 1 ? '' : 's'} deleted.`);
@@ -250,7 +251,7 @@ export default function DataManagement() {
       const result = await apiFetch(`/api/v1/admin/data/search/global?q=${encodeURIComponent(value)}`);
       setGlobalResults(result.groups || {});
     } catch (requestError) {
-      setError(requestError.body?.error?.code || requestError.message);
+      setError(errorMessage(requestError));
     }
   }
 

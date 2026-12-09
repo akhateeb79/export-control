@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Search, Download, AlertOctagon, CheckCircle2, Clock, ArrowUpRight, FileSpreadsheet, Check, Filter } from 'lucide-react';
 import { apiFetch, apiFetchRaw } from '../lib/api';
+import { errorMessage } from '../lib/errorMessage';
 import { getSession } from '../lib/auth';
 import StatusBadge from '../components/StatusBadge';
 
@@ -104,7 +105,7 @@ export default function CaseRegistry() {
     try {
       const r = await apiFetch(`/api/v1/cases?${p}`);
       setPayload({ cases: r.cases || r.rows || [], total: r.total_count ?? r.total ?? r.count ?? 0 });
-    } catch (e) { setError(e.body?.error?.message || e.message); }
+    } catch (e) { setError(errorMessage(e)); }
     finally { setLoading(false); }
   }
 
