@@ -14,114 +14,112 @@ function compact(input, max = 180) {
 }
 
 async function loadCaseDossier(client, { tenantId, caseId }) {
-  const [caseResult, parties, products, screenings, classifications, assessments, determination, ceco, audit] = await Promise.all([
-    client.query(
-      `SELECT c.*, t.name AS tenant_name,
-              COALESCE(NULLIF(to_jsonb(decider)->>'display_name', ''), decider.email) AS decider_name,
-              COALESCE(NULLIF(to_jsonb(ceco_user)->>'display_name', ''), ceco_user.email) AS ceco_name
-         FROM compliance_cases c
-         JOIN tenants t ON t.id = c.tenant_id
-         LEFT JOIN users decider ON decider.id = c.decided_by
-         LEFT JOIN users ceco_user ON ceco_user.id = c.ceco_reviewed_by
-        WHERE c.id = $1 AND c.tenant_id = $2`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT p.legal_name, cp.party_role, p.country_code
-         FROM case_parties cp
-         JOIN parties p ON p.id = cp.party_id AND p.tenant_id = cp.tenant_id
-        WHERE cp.case_id = $1 AND cp.tenant_id = $2
-        ORDER BY cp.party_role, p.legal_name`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT cp.product_snapshot, p.part_number, p.name, p.description,
-              p.origin_country, p.us_content_pct
-         FROM case_products cp
-         JOIN products p ON p.id = cp.product_id AND p.tenant_id = cp.tenant_id
-        WHERE cp.case_id = $1 AND cp.tenant_id = $2
-        ORDER BY cp.created_at, cp.id`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT sr.*, ls.name AS list_name, ls.authority,
-              lv.fetched_at AS list_sync_date,
-              av.version_label AS agent_version,
-              sen.raw_name AS matched_entity_name,
-              se.source_ref AS matched_entry_reference
-         FROM screening_results sr
-         JOIN list_sources ls ON ls.code = sr.source_code
-         JOIN list_versions lv ON lv.id = sr.list_version_id
-         LEFT JOIN sanctions_entries se ON se.id = sr.matched_entry_id
-         LEFT JOIN sanctions_entry_names sen
-           ON sen.entry_id = se.id AND sen.name_type = 'PRIMARY'
-         LEFT JOIN LATERAL (
-           SELECT av.version_label
-             FROM agent_versions av
-            WHERE av.agent_code = 'SANCTIONS' AND av.status = 'PUBLISHED'
-            ORDER BY av.published_at DESC NULLS LAST
-            LIMIT 1
-         ) av ON TRUE
-        WHERE sr.case_id = $1 AND sr.tenant_id = $2
-        ORDER BY sr.screened_at, sr.source_code, sr.id`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT cr.*, av.version_label AS agent_version
-         FROM classification_results cr
-         JOIN agent_versions av ON av.id = cr.agent_version_id
-        WHERE cr.case_id = $1 AND cr.tenant_id = $2
-        ORDER BY cr.created_at DESC, cr.id`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT ar.*, av.version_label AS agent_version
-         FROM assessment_results ar
-         JOIN agent_versions av ON av.id = ar.agent_version_id
-        WHERE ar.case_id = $1 AND ar.tenant_id = $2
-        ORDER BY CASE ar.assessment_type WHEN 'END_USER' THEN 1 WHEN 'END_USE' THEN 2 ELSE 3 END`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT ld.*, av.version_label AS agent_version,
-              COALESCE(jsonb_agg(
-                jsonb_build_object(
-                  'status', lce.status,
-                  'evidence', lce.evidence,
-                  'condition_text', lec.condition_text
-                ) ORDER BY lec.sequence
-              ) FILTER (WHERE lce.id IS NOT NULL), '[]'::jsonb) AS condition_evaluations
-         FROM licence_determinations ld
-         JOIN agent_versions av ON av.id = ld.agent_version_id
-         LEFT JOIN licence_condition_evaluations lce ON lce.determination_id = ld.id
-         LEFT JOIN licence_exception_conditions lec ON lec.id = lce.condition_id
-        WHERE ld.case_id = $1 AND ld.tenant_id = $2
-        GROUP BY ld.id, av.version_label
-        ORDER BY ld.id DESC
-        LIMIT 1`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT p.ceco_name, c.ceco_reviewed_at, c.ceco_review_notes,
-              c.ceco_review_required
-         FROM compliance_cases c
-         LEFT JOIN icp_programme p ON p.tenant_id = c.tenant_id
-        WHERE c.id = $1 AND c.tenant_id = $2`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT ae.sequence_no, ae.event_type, ae.actor_type, ae.actor_id,
-              ae.before_state, ae.after_state, ae.rationale, ae.occurred_at,
-              COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS actor_name,
-              av.version_label AS agent_version
-         FROM audit_events ae
-         LEFT JOIN users u ON u.id = ae.actor_id
-         LEFT JOIN agent_versions av ON av.id = ae.agent_version_id
-        WHERE ae.case_id = $1 AND ae.tenant_id = $2
-        ORDER BY ae.occurred_at, ae.sequence_no`,
-      [caseId, tenantId]
-    )
-  ]);
+  const caseResult = await client.query(
+    `SELECT c.*, t.name AS tenant_name,
+            COALESCE(NULLIF(to_jsonb(decider)->>'display_name', ''), decider.email) AS decider_name,
+            COALESCE(NULLIF(to_jsonb(ceco_user)->>'display_name', ''), ceco_user.email) AS ceco_name
+       FROM compliance_cases c
+       JOIN tenants t ON t.id = c.tenant_id
+       LEFT JOIN users decider ON decider.id = c.decided_by
+       LEFT JOIN users ceco_user ON ceco_user.id = c.ceco_reviewed_by
+      WHERE c.id = $1 AND c.tenant_id = $2`,
+    [caseId, tenantId]
+  );
+  const parties = await client.query(
+    `SELECT p.legal_name, cp.party_role, p.country_code
+       FROM case_parties cp
+       JOIN parties p ON p.id = cp.party_id AND p.tenant_id = cp.tenant_id
+      WHERE cp.case_id = $1 AND cp.tenant_id = $2
+      ORDER BY cp.party_role, p.legal_name`,
+    [caseId, tenantId]
+  );
+  const products = await client.query(
+    `SELECT cp.product_snapshot, p.part_number, p.name, p.description,
+            p.origin_country, p.us_content_pct
+       FROM case_products cp
+       JOIN products p ON p.id = cp.product_id AND p.tenant_id = cp.tenant_id
+      WHERE cp.case_id = $1 AND cp.tenant_id = $2
+      ORDER BY cp.created_at, cp.id`,
+    [caseId, tenantId]
+  );
+  const screenings = await client.query(
+    `SELECT sr.*, ls.name AS list_name, ls.authority,
+            lv.fetched_at AS list_sync_date,
+            av.version_label AS agent_version,
+            sen.raw_name AS matched_entity_name,
+            se.source_ref AS matched_entry_reference
+       FROM screening_results sr
+       JOIN list_sources ls ON ls.code = sr.source_code
+       JOIN list_versions lv ON lv.id = sr.list_version_id
+       LEFT JOIN sanctions_entries se ON se.id = sr.matched_entry_id
+       LEFT JOIN sanctions_entry_names sen
+         ON sen.entry_id = se.id AND sen.name_type = 'PRIMARY'
+       LEFT JOIN LATERAL (
+         SELECT av.version_label
+           FROM agent_versions av
+          WHERE av.agent_code = 'SANCTIONS' AND av.status = 'PUBLISHED'
+          ORDER BY av.published_at DESC NULLS LAST
+          LIMIT 1
+       ) av ON TRUE
+      WHERE sr.case_id = $1 AND sr.tenant_id = $2
+      ORDER BY sr.screened_at, sr.source_code, sr.id`,
+    [caseId, tenantId]
+  );
+  const classifications = await client.query(
+    `SELECT cr.*, av.version_label AS agent_version
+       FROM classification_results cr
+       JOIN agent_versions av ON av.id = cr.agent_version_id
+      WHERE cr.case_id = $1 AND cr.tenant_id = $2
+      ORDER BY cr.created_at DESC, cr.id`,
+    [caseId, tenantId]
+  );
+  const assessments = await client.query(
+    `SELECT ar.*, av.version_label AS agent_version
+       FROM assessment_results ar
+       JOIN agent_versions av ON av.id = ar.agent_version_id
+      WHERE ar.case_id = $1 AND ar.tenant_id = $2
+      ORDER BY CASE ar.assessment_type WHEN 'END_USER' THEN 1 WHEN 'END_USE' THEN 2 ELSE 3 END`,
+    [caseId, tenantId]
+  );
+  const determination = await client.query(
+    `SELECT ld.*, av.version_label AS agent_version,
+            COALESCE(jsonb_agg(
+              jsonb_build_object(
+                'status', lce.status,
+                'evidence', lce.evidence,
+                'condition_text', lec.condition_text
+              ) ORDER BY lec.sequence
+            ) FILTER (WHERE lce.id IS NOT NULL), '[]'::jsonb) AS condition_evaluations
+       FROM licence_determinations ld
+       JOIN agent_versions av ON av.id = ld.agent_version_id
+       LEFT JOIN licence_condition_evaluations lce ON lce.determination_id = ld.id
+       LEFT JOIN licence_exception_conditions lec ON lec.id = lce.condition_id
+      WHERE ld.case_id = $1 AND ld.tenant_id = $2
+      GROUP BY ld.id, av.version_label
+      ORDER BY ld.id DESC
+      LIMIT 1`,
+    [caseId, tenantId]
+  );
+  const ceco = await client.query(
+    `SELECT p.ceco_name, c.ceco_reviewed_at, c.ceco_review_notes,
+            c.ceco_review_required
+       FROM compliance_cases c
+       LEFT JOIN icp_programme p ON p.tenant_id = c.tenant_id
+      WHERE c.id = $1 AND c.tenant_id = $2`,
+    [caseId, tenantId]
+  );
+  const audit = await client.query(
+    `SELECT ae.sequence_no, ae.event_type, ae.actor_type, ae.actor_id,
+            ae.before_state, ae.after_state, ae.rationale, ae.occurred_at,
+            COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS actor_name,
+            av.version_label AS agent_version
+       FROM audit_events ae
+       LEFT JOIN users u ON u.id = ae.actor_id
+       LEFT JOIN agent_versions av ON av.id = ae.agent_version_id
+      WHERE ae.case_id = $1 AND ae.tenant_id = $2
+      ORDER BY ae.occurred_at, ae.sequence_no`,
+    [caseId, tenantId]
+  );
   if (!caseResult.rows[0]) return null;
   const createdAudit = audit.rows.find((row) => row.event_type === 'CASE_CREATED');
   return {

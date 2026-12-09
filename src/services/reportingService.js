@@ -36,147 +36,128 @@ function criterionScore(parts) {
 }
 
 async function generateBafaIcpReport({ client, tenantId, generatedBy, periodStart, periodEnd }) {
-  const [
-    tenant,
-    programme,
-    risk,
-    staff,
-    deputy,
-    documents,
-    training,
-    trainingExpiries,
-    audits,
-    actions,
-    auditEvents,
-    regulatorySubmissions,
-    cases,
-    screening,
-    exceptions,
-    mfaResult
-  ] = await Promise.all([
-    client.query(`SELECT id, name FROM tenants WHERE id = $1`, [tenantId]),
-    client.query(`SELECT * FROM icp_programme WHERE tenant_id = $1`, [tenantId]),
-    client.query(
-      `SELECT * FROM icp_risk_profiles WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 1`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT count(*)::int AS staff_count,
-              count(*) FILTER (WHERE qualification_verified)::int AS qualified_count,
-              count(*) FILTER (WHERE reliability_confirmed)::int AS reliable_count
-         FROM icp_staff_records
-        WHERE tenant_id = $1 AND is_active = TRUE`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT full_name, title FROM icp_staff_records
-        WHERE tenant_id = $1 AND role_in_icp = 'DEPUTY_CECO' AND is_active = TRUE
-        ORDER BY created_at DESC LIMIT 1`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT id, document_type, version, status, title, file_path, effective_date
-         FROM icp_documents
-        WHERE tenant_id = $1
-        ORDER BY created_at DESC`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT count(*)::int AS training_count,
-              count(DISTINCT staff_record_id)::int AS trained_staff
-         FROM icp_training_records
-        WHERE tenant_id = $1
-          AND completed_date >= $2::date
-          AND completed_date < ($3::date + 1)`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT tr.id, s.full_name, tr.topic, tr.expiry_date,
-              (tr.expiry_date - CURRENT_DATE)::int AS days_remaining
-         FROM icp_training_records tr
-         JOIN icp_staff_records s ON s.id = tr.staff_record_id
-        WHERE tr.tenant_id = $1
-          AND tr.expiry_date >= CURRENT_DATE
-          AND tr.expiry_date <= CURRENT_DATE + 90
-        ORDER BY tr.expiry_date, s.full_name`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT id, conducted_date, overall_result, criteria_scores, report_doc_id
-         FROM icp_audit_logs
-        WHERE tenant_id = $1
-        ORDER BY conducted_date DESC, created_at DESC`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT ca.id, ca.criterion_reference, ca.severity, ca.finding_description,
-              ca.due_date, ca.status
-         FROM icp_corrective_actions ca
-        WHERE ca.tenant_id = $1 AND ca.status IN ('OPEN', 'IN_PROGRESS')
-        ORDER BY CASE ca.severity WHEN 'CRITICAL' THEN 1 WHEN 'MAJOR' THEN 2 ELSE 3 END,
-                 ca.due_date, ca.id`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT count(*)::int AS event_count
-         FROM audit_events
-        WHERE tenant_id = $1
-          AND occurred_at >= $2::date
-          AND occurred_at < ($3::date + 1)`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT count(*)::int AS submission_count
-         FROM icp_documents
-        WHERE tenant_id = $1 AND document_type = 'REGULATORY_SUBMISSION'
-          AND created_at >= $2::date AND created_at < ($3::date + 1)`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `WITH outcome_rows AS (
-         SELECT CASE
-                  WHEN state = 'APPROVED' THEN 'APPROVED'
-                  WHEN state IN ('BLOCKED', 'REJECTED') THEN 'BLOCKED'
-                  ELSE 'PENDING'
-                END AS outcome,
-                count(*)::int AS count,
-                round(avg(EXTRACT(epoch FROM (COALESCE(decided_at, now()) - created_at)) / 3600.0), 2) AS average_cycle_time_hours
-           FROM compliance_cases
-          WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
-          GROUP BY 1
-       )
-       SELECT * FROM outcome_rows ORDER BY outcome`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT count(DISTINCT party_id)::int AS parties_screened,
-              count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits,
-              count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT') AND case_id IN (
-                SELECT id FROM compliance_cases WHERE tenant_id = $1 AND state = 'APPROVED'
-              ))::int AS approved_hits
-         FROM screening_results
-        WHERE tenant_id = $1
-          AND screened_at >= $2::date AND screened_at < ($3::date + 1)`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT COALESCE(ld.exception_code, 'NONE') AS exception_code,
-              count(*)::int AS usage_count
-         FROM licence_determinations ld
-         JOIN compliance_cases c ON c.id = ld.case_id AND c.tenant_id = ld.tenant_id
-        WHERE ld.tenant_id = $1
-          AND c.created_at >= $2::date AND c.created_at < ($3::date + 1)
-        GROUP BY 1 ORDER BY usage_count DESC, exception_code`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT count(*)::int AS active_users,
-              count(*) FILTER (WHERE mfa_enabled = TRUE)::int AS mfa_users
-         FROM users
-        WHERE tenant_id = $1 AND is_active = TRUE`,
-      [tenantId]
-    )
-  ]);
+  const tenant = await client.query(`SELECT id, name FROM tenants WHERE id = $1`, [tenantId]);
+  const programme = await client.query(`SELECT * FROM icp_programme WHERE tenant_id = $1`, [tenantId]);
+  const risk = await client.query(
+    `SELECT * FROM icp_risk_profiles WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  const staff = await client.query(
+    `SELECT count(*)::int AS staff_count,
+            count(*) FILTER (WHERE qualification_verified)::int AS qualified_count,
+            count(*) FILTER (WHERE reliability_confirmed)::int AS reliable_count
+       FROM icp_staff_records
+      WHERE tenant_id = $1 AND is_active = TRUE`,
+    [tenantId]
+  );
+  const deputy = await client.query(
+    `SELECT full_name, title FROM icp_staff_records
+      WHERE tenant_id = $1 AND role_in_icp = 'DEPUTY_CECO' AND is_active = TRUE
+      ORDER BY created_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  const documents = await client.query(
+    `SELECT id, document_type, version, status, title, file_path, effective_date
+       FROM icp_documents
+      WHERE tenant_id = $1
+      ORDER BY created_at DESC`,
+    [tenantId]
+  );
+  const training = await client.query(
+    `SELECT count(*)::int AS training_count,
+            count(DISTINCT staff_record_id)::int AS trained_staff
+       FROM icp_training_records
+      WHERE tenant_id = $1
+        AND completed_date >= $2::date
+        AND completed_date < ($3::date + 1)`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const trainingExpiries = await client.query(
+    `SELECT tr.id, s.full_name, tr.topic, tr.expiry_date,
+            (tr.expiry_date - CURRENT_DATE)::int AS days_remaining
+       FROM icp_training_records tr
+       JOIN icp_staff_records s ON s.id = tr.staff_record_id
+      WHERE tr.tenant_id = $1
+        AND tr.expiry_date >= CURRENT_DATE
+        AND tr.expiry_date <= CURRENT_DATE + 90
+      ORDER BY tr.expiry_date, s.full_name`,
+    [tenantId]
+  );
+  const audits = await client.query(
+    `SELECT id, conducted_date, overall_result, criteria_scores, report_doc_id
+       FROM icp_audit_logs
+      WHERE tenant_id = $1
+      ORDER BY conducted_date DESC, created_at DESC`,
+    [tenantId]
+  );
+  const actions = await client.query(
+    `SELECT ca.id, ca.criterion_reference, ca.severity, ca.finding_description,
+            ca.due_date, ca.status
+       FROM icp_corrective_actions ca
+      WHERE ca.tenant_id = $1 AND ca.status IN ('OPEN', 'IN_PROGRESS')
+      ORDER BY CASE ca.severity WHEN 'CRITICAL' THEN 1 WHEN 'MAJOR' THEN 2 ELSE 3 END,
+               ca.due_date, ca.id`,
+    [tenantId]
+  );
+  const auditEvents = await client.query(
+    `SELECT count(*)::int AS event_count
+       FROM audit_events
+      WHERE tenant_id = $1
+        AND occurred_at >= $2::date
+        AND occurred_at < ($3::date + 1)`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const regulatorySubmissions = await client.query(
+    `SELECT count(*)::int AS submission_count
+       FROM icp_documents
+      WHERE tenant_id = $1 AND document_type = 'REGULATORY_SUBMISSION'
+        AND created_at >= $2::date AND created_at < ($3::date + 1)`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const cases = await client.query(
+    `WITH outcome_rows AS (
+       SELECT CASE
+                WHEN state = 'APPROVED' THEN 'APPROVED'
+                WHEN state IN ('BLOCKED', 'REJECTED') THEN 'BLOCKED'
+                ELSE 'PENDING'
+              END AS outcome,
+              count(*)::int AS count,
+              round(avg(EXTRACT(epoch FROM (COALESCE(decided_at, now()) - created_at)) / 3600.0), 2) AS average_cycle_time_hours
+         FROM compliance_cases
+        WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
+        GROUP BY 1
+     )
+     SELECT * FROM outcome_rows ORDER BY outcome`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const screening = await client.query(
+    `SELECT count(DISTINCT party_id)::int AS parties_screened,
+            count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits,
+            count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT') AND case_id IN (
+              SELECT id FROM compliance_cases WHERE tenant_id = $1 AND state = 'APPROVED'
+            ))::int AS approved_hits
+       FROM screening_results
+      WHERE tenant_id = $1
+        AND screened_at >= $2::date AND screened_at < ($3::date + 1)`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const exceptions = await client.query(
+    `SELECT COALESCE(ld.exception_code, 'NONE') AS exception_code,
+            count(*)::int AS usage_count
+       FROM licence_determinations ld
+       JOIN compliance_cases c ON c.id = ld.case_id AND c.tenant_id = ld.tenant_id
+      WHERE ld.tenant_id = $1
+        AND c.created_at >= $2::date AND c.created_at < ($3::date + 1)
+      GROUP BY 1 ORDER BY usage_count DESC, exception_code`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const mfaResult = await client.query(
+    `SELECT count(*)::int AS active_users,
+            count(*) FILTER (WHERE mfa_enabled = TRUE)::int AS mfa_users
+       FROM users
+      WHERE tenant_id = $1 AND is_active = TRUE`,
+    [tenantId]
+  );
 
   const tenantRow = tenant.rows[0];
   if (!tenantRow) throw Object.assign(new Error('Tenant not found'), { code: 'NOT_FOUND' });
@@ -396,57 +377,55 @@ async function fetchBafaHistory(client, tenantId) {
 }
 
 async function caseOutcomesReport(client, tenantId, periodStart, periodEnd) {
-  const [distribution, weekly, destinations, parties, cycle] = await Promise.all([
-    client.query(
-      `SELECT CASE WHEN state = 'APPROVED' THEN 'APPROVED'
-                  WHEN state IN ('BLOCKED', 'REJECTED') THEN state
-                  ELSE 'PENDING' END AS outcome, count(*)::int AS count
-         FROM compliance_cases
-        WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
-        GROUP BY 1 ORDER BY 1`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT to_char(date_trunc('week', created_at), 'YYYY-MM-DD') AS week,
-              CASE WHEN state = 'APPROVED' THEN 'APPROVED'
-                   WHEN state IN ('BLOCKED', 'REJECTED') THEN state
-                   ELSE 'PENDING' END AS outcome,
-              count(*)::int AS count
-         FROM compliance_cases
-        WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
-        GROUP BY 1, 2 ORDER BY 1, 2`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT destination_country, count(*)::int AS count
-         FROM compliance_cases
-        WHERE tenant_id = $1 AND state IN ('BLOCKED', 'REJECTED')
-          AND created_at >= $2::date AND created_at < ($3::date + 1)
-        GROUP BY destination_country ORDER BY count DESC, destination_country LIMIT 5`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT 'party-' || substr(md5(p.id::text), 1, 10) AS anonymised_party_ref,
-              count(*)::int AS count
-         FROM compliance_cases c
-         JOIN case_parties cp ON cp.case_id = c.id AND cp.tenant_id = c.tenant_id
-         JOIN parties p ON p.id = cp.party_id AND p.tenant_id = c.tenant_id
-        WHERE c.tenant_id = $1 AND c.state IN ('BLOCKED', 'REJECTED')
-          AND c.created_at >= $2::date AND c.created_at < ($3::date + 1)
-        GROUP BY p.id ORDER BY count DESC LIMIT 5`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT CASE WHEN state = 'APPROVED' THEN 'APPROVED'
-                  WHEN state IN ('BLOCKED', 'REJECTED') THEN state
-                  ELSE 'PENDING' END AS outcome,
-              round(avg(EXTRACT(epoch FROM (COALESCE(decided_at, now()) - created_at)) / 3600.0), 2) AS average_cycle_time_hours
-         FROM compliance_cases
-        WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
-        GROUP BY 1 ORDER BY 1`,
-      [tenantId, periodStart, periodEnd]
-    )
-  ]);
+  const distribution = await client.query(
+    `SELECT CASE WHEN state = 'APPROVED' THEN 'APPROVED'
+                WHEN state IN ('BLOCKED', 'REJECTED') THEN state
+                ELSE 'PENDING' END AS outcome, count(*)::int AS count
+       FROM compliance_cases
+      WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
+      GROUP BY 1 ORDER BY 1`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const weekly = await client.query(
+    `SELECT to_char(date_trunc('week', created_at), 'YYYY-MM-DD') AS week,
+            CASE WHEN state = 'APPROVED' THEN 'APPROVED'
+                 WHEN state IN ('BLOCKED', 'REJECTED') THEN state
+                 ELSE 'PENDING' END AS outcome,
+            count(*)::int AS count
+       FROM compliance_cases
+      WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
+      GROUP BY 1, 2 ORDER BY 1, 2`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const destinations = await client.query(
+    `SELECT destination_country, count(*)::int AS count
+       FROM compliance_cases
+      WHERE tenant_id = $1 AND state IN ('BLOCKED', 'REJECTED')
+        AND created_at >= $2::date AND created_at < ($3::date + 1)
+      GROUP BY destination_country ORDER BY count DESC, destination_country LIMIT 5`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const parties = await client.query(
+    `SELECT 'party-' || substr(md5(p.id::text), 1, 10) AS anonymised_party_ref,
+            count(*)::int AS count
+       FROM compliance_cases c
+       JOIN case_parties cp ON cp.case_id = c.id AND cp.tenant_id = c.tenant_id
+       JOIN parties p ON p.id = cp.party_id AND p.tenant_id = c.tenant_id
+      WHERE c.tenant_id = $1 AND c.state IN ('BLOCKED', 'REJECTED')
+        AND c.created_at >= $2::date AND c.created_at < ($3::date + 1)
+      GROUP BY p.id ORDER BY count DESC LIMIT 5`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const cycle = await client.query(
+    `SELECT CASE WHEN state = 'APPROVED' THEN 'APPROVED'
+                WHEN state IN ('BLOCKED', 'REJECTED') THEN state
+                ELSE 'PENDING' END AS outcome,
+            round(avg(EXTRACT(epoch FROM (COALESCE(decided_at, now()) - created_at)) / 3600.0), 2) AS average_cycle_time_hours
+       FROM compliance_cases
+      WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
+      GROUP BY 1 ORDER BY 1`,
+    [tenantId, periodStart, periodEnd]
+  );
   return {
     report_type: 'CASE_OUTCOMES',
     period_start: periodStart,
@@ -460,34 +439,32 @@ async function caseOutcomesReport(client, tenantId, periodStart, periodEnd) {
 }
 
 async function screeningHitsReport(client, tenantId, periodStart, periodEnd) {
-  const [sources, weekly, conversion] = await Promise.all([
-    client.query(
-      `SELECT source_code, count(*)::int AS screened,
-              count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits
-         FROM screening_results
-        WHERE tenant_id = $1 AND screened_at >= $2::date AND screened_at < ($3::date + 1)
-        GROUP BY source_code ORDER BY source_code`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT to_char(date_trunc('week', screened_at), 'YYYY-MM-DD') AS week,
-              count(*)::int AS screened,
-              count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits
-         FROM screening_results
-        WHERE tenant_id = $1 AND screened_at >= $2::date AND screened_at < ($3::date + 1)
-        GROUP BY 1 ORDER BY 1`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT count(*) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits,
-              count(*) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT') AND c.state IN ('BLOCKED', 'REJECTED'))::int AS converted_to_block,
-              count(*) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT') AND c.state = 'APPROVED')::int AS false_positives
-         FROM screening_results sr
-         JOIN compliance_cases c ON c.id = sr.case_id AND c.tenant_id = sr.tenant_id
-        WHERE sr.tenant_id = $1 AND sr.screened_at >= $2::date AND sr.screened_at < ($3::date + 1)`,
-      [tenantId, periodStart, periodEnd]
-    )
-  ]);
+  const sources = await client.query(
+    `SELECT source_code, count(*)::int AS screened,
+            count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits
+       FROM screening_results
+      WHERE tenant_id = $1 AND screened_at >= $2::date AND screened_at < ($3::date + 1)
+      GROUP BY source_code ORDER BY source_code`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const weekly = await client.query(
+    `SELECT to_char(date_trunc('week', screened_at), 'YYYY-MM-DD') AS week,
+            count(*)::int AS screened,
+            count(*) FILTER (WHERE status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits
+       FROM screening_results
+      WHERE tenant_id = $1 AND screened_at >= $2::date AND screened_at < ($3::date + 1)
+      GROUP BY 1 ORDER BY 1`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const conversion = await client.query(
+    `SELECT count(*) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hits,
+            count(*) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT') AND c.state IN ('BLOCKED', 'REJECTED'))::int AS converted_to_block,
+            count(*) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT') AND c.state = 'APPROVED')::int AS false_positives
+       FROM screening_results sr
+       JOIN compliance_cases c ON c.id = sr.case_id AND c.tenant_id = sr.tenant_id
+      WHERE sr.tenant_id = $1 AND sr.screened_at >= $2::date AND sr.screened_at < ($3::date + 1)`,
+    [tenantId, periodStart, periodEnd]
+  );
   const totals = conversion.rows[0] || {};
   return {
     report_type: 'SCREENING_HITS',
@@ -501,39 +478,40 @@ async function screeningHitsReport(client, tenantId, periodStart, periodEnd) {
 }
 
 async function cycleTimeReport(client, tenantId, periodStart, periodEnd) {
-  const [states, ceco, threshold] = await Promise.all([
-    client.query(
-      `SELECT state,
-              round(avg(EXTRACT(epoch FROM (COALESCE(decided_at, now()) - created_at)) / 3600.0), 2) AS average_hours,
-              count(*)::int AS cases
-         FROM compliance_cases
-        WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
-        GROUP BY state ORDER BY average_hours DESC NULLS LAST`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `WITH entered AS (
-         SELECT case_id, min(occurred_at) AS entered_at
-           FROM audit_events
-          WHERE tenant_id = $1 AND after_state->>'state' = 'AWAITING_CECO_REVIEW'
-          GROUP BY case_id
-       ), resolved AS (
-         SELECT e.case_id, e.entered_at, min(a.occurred_at) AS resolved_at
-           FROM entered e JOIN audit_events a ON a.tenant_id = $1 AND a.case_id = e.case_id
-            AND a.occurred_at > e.entered_at
-            AND COALESCE(a.after_state->>'state', '') <> 'AWAITING_CECO_REVIEW'
-          GROUP BY e.case_id, e.entered_at
-       )
-       SELECT round(avg(EXTRACT(epoch FROM (resolved_at - entered_at)) / 3600.0), 2) AS average_hours,
-              count(*) FILTER (WHERE resolved_at IS NULL)::int AS open_cases
-         FROM resolved`,
-      [tenantId]
-    ),
-    client.query(`SELECT COALESCE(tt.value, td.platform_default)::numeric AS hours
-                    FROM threshold_definitions td
-                    LEFT JOIN tenant_thresholds tt ON tt.tenant_id = $1 AND tt.code = td.code
-                   WHERE td.code = 'CASE_STUCK_HOURS'`, [tenantId])
-  ]);
+  const states = await client.query(
+    `SELECT state,
+            round(avg(EXTRACT(epoch FROM (COALESCE(decided_at, now()) - created_at)) / 3600.0), 2) AS average_hours,
+            count(*)::int AS cases
+       FROM compliance_cases
+      WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
+      GROUP BY state ORDER BY average_hours DESC NULLS LAST`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const ceco = await client.query(
+    `WITH entered AS (
+       SELECT case_id, min(occurred_at) AS entered_at
+         FROM audit_events
+        WHERE tenant_id = $1 AND after_state->>'state' = 'AWAITING_CECO_REVIEW'
+        GROUP BY case_id
+     ), resolved AS (
+       SELECT e.case_id, e.entered_at, min(a.occurred_at) AS resolved_at
+         FROM entered e JOIN audit_events a ON a.tenant_id = $1 AND a.case_id = e.case_id
+          AND a.occurred_at > e.entered_at
+          AND COALESCE(a.after_state->>'state', '') <> 'AWAITING_CECO_REVIEW'
+        GROUP BY e.case_id, e.entered_at
+     )
+     SELECT round(avg(EXTRACT(epoch FROM (resolved_at - entered_at)) / 3600.0), 2) AS average_hours,
+            count(*) FILTER (WHERE resolved_at IS NULL)::int AS open_cases
+       FROM resolved`,
+    [tenantId]
+  );
+  const threshold = await client.query(
+    `SELECT COALESCE(tt.value, td.platform_default)::numeric AS hours
+       FROM threshold_definitions td
+       LEFT JOIN tenant_thresholds tt ON tt.tenant_id = $1 AND tt.code = td.code
+      WHERE td.code = 'CASE_STUCK_HOURS'`,
+    [tenantId]
+  );
   const bottleneck = states.rows[0] || null;
   const thresholdHours = Number(threshold.rows[0]?.hours || 72);
   const exceeding = states.rows.reduce((sum, row) => sum + (Number(row.average_hours || 0) > thresholdHours ? Number(row.cases || 0) : 0), 0);

@@ -31,129 +31,126 @@ function dateOnly(value) {
 }
 
 async function aggregatePortfolio(client, tenantId, periodStart, periodEnd) {
-  const [outcomes, screening, confidence, exceptions, currentHealth, historicalHealth,
-    correctiveActions, backlog, training, destinations, products, agent] = await Promise.all([
-    client.query(
-      `WITH counts AS (
-         SELECT CASE
-           WHEN state = 'APPROVED' THEN 'approved'
-           WHEN state IN ('BLOCKED', 'REJECTED') THEN 'blocked'
-           ELSE 'pending'
-         END AS outcome, count(*)::int AS count
-           FROM compliance_cases
-          WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
-          GROUP BY 1
-       )
-       SELECT outcome, count, round(100.0 * count / NULLIF(sum(count) OVER (), 0), 2) AS percentage
-         FROM counts ORDER BY outcome`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT window_days,
-              count(DISTINCT sr.case_id)::int AS screened_cases,
-              count(DISTINCT sr.case_id) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hit_cases
-         FROM (VALUES (30), (60), (90)) AS windows(window_days)
-         LEFT JOIN screening_results sr
-           ON sr.tenant_id = $1
-          AND sr.screened_at >= now() - (windows.window_days || ' days')::interval
-        GROUP BY window_days ORDER BY window_days`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT window_days, round(avg(cr.confidence), 2) AS average_confidence, count(cr.id)::int AS result_count
-         FROM (VALUES (30), (60), (90)) AS windows(window_days)
-         LEFT JOIN classification_results cr
-           ON cr.tenant_id = $1
-          AND cr.created_at >= now() - (windows.window_days || ' days')::interval
-          AND cr.status IN ('CLASSIFIED', 'EAR99')
-        GROUP BY window_days ORDER BY window_days`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT COALESCE(ld.exception_code, 'NONE') AS exception_code,
-              count(*)::int AS total_count,
-              count(*) FILTER (WHERE c.created_at >= now() - interval '30 days')::int AS last_30_days,
-              count(*) FILTER (WHERE c.created_at >= now() - interval '90 days')::int AS last_90_days
-         FROM licence_determinations ld
-         JOIN compliance_cases c ON c.tenant_id = ld.tenant_id AND c.id = ld.case_id
-        WHERE ld.tenant_id = $1
-        GROUP BY 1 ORDER BY total_count DESC`,
-      [tenantId]
-    ),
-    calculateHealth(client, tenantId),
-    client.query(
-      `SELECT after_state->'icp_health_snapshot' AS snapshot
+  const outcomes = await client.query(
+    `WITH counts AS (
+       SELECT CASE
+         WHEN state = 'APPROVED' THEN 'approved'
+         WHEN state IN ('BLOCKED', 'REJECTED') THEN 'blocked'
+         ELSE 'pending'
+       END AS outcome, count(*)::int AS count
+         FROM compliance_cases
+        WHERE tenant_id = $1 AND created_at >= $2::date AND created_at < ($3::date + 1)
+        GROUP BY 1
+     )
+     SELECT outcome, count, round(100.0 * count / NULLIF(sum(count) OVER (), 0), 2) AS percentage
+       FROM counts ORDER BY outcome`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const screening = await client.query(
+    `SELECT window_days,
+            count(DISTINCT sr.case_id)::int AS screened_cases,
+            count(DISTINCT sr.case_id) FILTER (WHERE sr.status IN ('POSSIBLE_HIT', 'CONFIRMED_HIT'))::int AS hit_cases
+       FROM (VALUES (30), (60), (90)) AS windows(window_days)
+       LEFT JOIN screening_results sr
+         ON sr.tenant_id = $1
+        AND sr.screened_at >= now() - (windows.window_days || ' days')::interval
+      GROUP BY window_days ORDER BY window_days`,
+    [tenantId]
+  );
+  const confidence = await client.query(
+    `SELECT window_days, round(avg(cr.confidence), 2) AS average_confidence, count(cr.id)::int AS result_count
+       FROM (VALUES (30), (60), (90)) AS windows(window_days)
+       LEFT JOIN classification_results cr
+         ON cr.tenant_id = $1
+        AND cr.created_at >= now() - (windows.window_days || ' days')::interval
+        AND cr.status IN ('CLASSIFIED', 'EAR99')
+      GROUP BY window_days ORDER BY window_days`,
+    [tenantId]
+  );
+  const exceptions = await client.query(
+    `SELECT COALESCE(ld.exception_code, 'NONE') AS exception_code,
+            count(*)::int AS total_count,
+            count(*) FILTER (WHERE c.created_at >= now() - interval '30 days')::int AS last_30_days,
+            count(*) FILTER (WHERE c.created_at >= now() - interval '90 days')::int AS last_90_days
+       FROM licence_determinations ld
+       JOIN compliance_cases c ON c.tenant_id = ld.tenant_id AND c.id = ld.case_id
+      WHERE ld.tenant_id = $1
+      GROUP BY 1 ORDER BY total_count DESC`,
+    [tenantId]
+  );
+  const currentHealth = await calculateHealth(client, tenantId);
+  const historicalHealth = await client.query(
+    `SELECT after_state->'icp_health_snapshot' AS snapshot
+       FROM audit_events
+      WHERE tenant_id = $1
+        AND event_type = 'AUDIT_MONITOR_RUN'
+        AND occurred_at <= $2::date
+        AND after_state ? 'icp_health_snapshot'
+      ORDER BY occurred_at ASC
+      LIMIT 1`,
+    [tenantId, periodStart]
+  );
+  const correctiveActions = await client.query(
+    `SELECT severity, count(*)::int AS count
+       FROM icp_corrective_actions
+      WHERE tenant_id = $1 AND status IN ('OPEN', 'IN_PROGRESS')
+      GROUP BY severity ORDER BY severity`,
+    [tenantId]
+  );
+  const backlog = await client.query(
+    `WITH entered AS (
+       SELECT case_id, min(occurred_at) AS entered_at
          FROM audit_events
         WHERE tenant_id = $1
-          AND event_type = 'AUDIT_MONITOR_RUN'
-          AND occurred_at <= $2::date
-          AND after_state ? 'icp_health_snapshot'
-        ORDER BY occurred_at ASC
-        LIMIT 1`,
-      [tenantId, periodStart]
-    ),
-    client.query(
-      `SELECT severity, count(*)::int AS count
-         FROM icp_corrective_actions
-        WHERE tenant_id = $1 AND status IN ('OPEN', 'IN_PROGRESS')
-        GROUP BY severity ORDER BY severity`,
-      [tenantId]
-    ),
-    client.query(
-      `WITH entered AS (
-         SELECT case_id, min(occurred_at) AS entered_at
-           FROM audit_events
-          WHERE tenant_id = $1
-            AND after_state->>'state' = 'AWAITING_CECO_REVIEW'
-          GROUP BY case_id
-       ),
-       resolved AS (
-         SELECT e.case_id, e.entered_at, min(a.occurred_at) AS resolved_at
-           FROM entered e
-           JOIN audit_events a ON a.tenant_id = $1 AND a.case_id = e.case_id
-            AND a.occurred_at > e.entered_at
-            AND COALESCE(a.after_state->>'state', '') <> 'AWAITING_CECO_REVIEW'
-          GROUP BY e.case_id, e.entered_at
-       )
-       SELECT count(*) FILTER (WHERE resolved_at IS NULL)::int AS open_backlog,
-              round(avg(EXTRACT(epoch FROM (resolved_at - entered_at)) / 3600.0)
-                FILTER (WHERE resolved_at IS NOT NULL), 2) AS average_resolution_hours
-         FROM resolved`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT count(*)::int AS expiring_next_90_days
-         FROM icp_training_records
-        WHERE tenant_id = $1
-          AND expiry_date >= CURRENT_DATE
-          AND expiry_date <= CURRENT_DATE + 90`,
-      [tenantId]
-    ),
-    client.query(
-      `SELECT c.destination_country AS country_code, count(*)::int AS case_count
-         FROM compliance_cases c
-        WHERE c.tenant_id = $1 AND c.created_at >= $2::date AND c.created_at < ($3::date + 1)
-        GROUP BY c.destination_country ORDER BY case_count DESC, country_code LIMIT 3`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT COALESCE(NULLIF(split_part(cr.eccn, '.', 1), ''), 'EAR99') AS eccn_prefix,
-              count(DISTINCT cp.case_id)::int AS case_count
-         FROM case_products cp
-         JOIN classification_results cr
-           ON cr.tenant_id = cp.tenant_id AND cr.product_id = cp.product_id AND cr.case_id = cp.case_id
-        WHERE cp.tenant_id = $1 AND cp.created_at >= $2::date AND cp.created_at < ($3::date + 1)
-        GROUP BY 1 ORDER BY case_count DESC, eccn_prefix LIMIT 3`,
-      [tenantId, periodStart, periodEnd]
-    ),
-    client.query(
-      `SELECT id, agent_code, version_label, model_id, system_prompt, max_tokens, timeout_seconds
-         FROM agent_versions
-        WHERE agent_code = 'INTELLIGENCE' AND status = 'PUBLISHED'
-        ORDER BY published_at DESC NULLS LAST
-        LIMIT 1`
-    )
-  ]);
+          AND after_state->>'state' = 'AWAITING_CECO_REVIEW'
+        GROUP BY case_id
+     ),
+     resolved AS (
+       SELECT e.case_id, e.entered_at, min(a.occurred_at) AS resolved_at
+         FROM entered e
+         JOIN audit_events a ON a.tenant_id = $1 AND a.case_id = e.case_id
+          AND a.occurred_at > e.entered_at
+          AND COALESCE(a.after_state->>'state', '') <> 'AWAITING_CECO_REVIEW'
+        GROUP BY e.case_id, e.entered_at
+     )
+     SELECT count(*) FILTER (WHERE resolved_at IS NULL)::int AS open_backlog,
+            round(avg(EXTRACT(epoch FROM (resolved_at - entered_at)) / 3600.0)
+              FILTER (WHERE resolved_at IS NOT NULL), 2) AS average_resolution_hours
+       FROM resolved`,
+    [tenantId]
+  );
+  const training = await client.query(
+    `SELECT count(*)::int AS expiring_next_90_days
+       FROM icp_training_records
+      WHERE tenant_id = $1
+        AND expiry_date >= CURRENT_DATE
+        AND expiry_date <= CURRENT_DATE + 90`,
+    [tenantId]
+  );
+  const destinations = await client.query(
+    `SELECT c.destination_country AS country_code, count(*)::int AS case_count
+       FROM compliance_cases c
+      WHERE c.tenant_id = $1 AND c.created_at >= $2::date AND c.created_at < ($3::date + 1)
+      GROUP BY c.destination_country ORDER BY case_count DESC, country_code LIMIT 3`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const products = await client.query(
+    `SELECT COALESCE(NULLIF(split_part(cr.eccn, '.', 1), ''), 'EAR99') AS eccn_prefix,
+            count(DISTINCT cp.case_id)::int AS case_count
+       FROM case_products cp
+       JOIN classification_results cr
+         ON cr.tenant_id = cp.tenant_id AND cr.product_id = cp.product_id AND cr.case_id = cp.case_id
+      WHERE cp.tenant_id = $1 AND cp.created_at >= $2::date AND cp.created_at < ($3::date + 1)
+      GROUP BY 1 ORDER BY case_count DESC, eccn_prefix LIMIT 3`,
+    [tenantId, periodStart, periodEnd]
+  );
+  const agent = await client.query(
+    `SELECT id, agent_code, version_label, model_id, system_prompt, max_tokens, timeout_seconds
+       FROM agent_versions
+      WHERE agent_code = 'INTELLIGENCE' AND status = 'PUBLISHED'
+      ORDER BY published_at DESC NULLS LAST
+      LIMIT 1`
+  );
 
   if (!agent.rows[0]) throw providerError('AGENT_CONFIGURATION_UNAVAILABLE', 'INTELLIGENCE agent is not published');
   const health = currentHealth || { overallHealth: 0, criteria: {} };

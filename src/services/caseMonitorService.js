@@ -166,27 +166,25 @@ function statusFor(agent, data, events, result) {
 }
 
 async function loadCaseMonitorData(client, { caseId, tenantId }) {
-  const [caseResult, documents, screenings, classifications, classificationRuns, jobs, assessments, determination, audits, products, recommendedActions] = await Promise.all([
-    client.query(
-      `SELECT c.*, t.name AS tenant_name,
-              COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS submitted_by_name
-         FROM compliance_cases c
-         JOIN tenants t ON t.id = c.tenant_id
-         LEFT JOIN users u ON u.id = c.decided_by
-        WHERE c.id = $1 AND c.tenant_id = $2`,
-      [caseId, tenantId]
-    ),
-    client.query(`SELECT id, document_type, original_filename, detected_language, extraction_status, extracted_fields, extraction_confidence_avg, extraction_agent_version_id, created_at FROM case_documents WHERE case_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`, [caseId, tenantId]),
-    client.query(`SELECT sr.*, ls.name AS list_name, sen.raw_name AS matched_entity_name FROM screening_results sr JOIN list_sources ls ON ls.code = sr.source_code LEFT JOIN sanctions_entries se ON se.id = sr.matched_entry_id LEFT JOIN sanctions_entry_names sen ON sen.entry_id = se.id AND sen.name_type = 'PRIMARY' WHERE sr.case_id = $1 AND sr.tenant_id = $2 ORDER BY sr.screened_at, sr.source_code`, [caseId, tenantId]),
-    client.query(`SELECT cr.*, av.version_label, av.model_id FROM classification_results cr JOIN agent_versions av ON av.id = cr.agent_version_id WHERE cr.case_id = $1 AND cr.tenant_id = $2 ORDER BY cr.created_at DESC`, [caseId, tenantId]),
-    client.query(`SELECT car.*, av.version_label, av.model_id FROM classification_agent_runs car JOIN agent_versions av ON av.id = car.agent_version_id WHERE car.tenant_id = $1 AND car.classification_result_id IN (SELECT id FROM classification_results WHERE case_id = $2 AND tenant_id = $1) ORDER BY car.created_at`, [tenantId, caseId]),
-    client.query(`SELECT status, attempts, error_code, error_detail, created_at, claimed_at, completed_at FROM classification_jobs WHERE case_id = $1 AND tenant_id = $2 ORDER BY created_at`, [caseId, tenantId]),
-    client.query(`SELECT ar.*, av.version_label, av.model_id FROM assessment_results ar JOIN agent_versions av ON av.id = ar.agent_version_id WHERE ar.case_id = $1 AND ar.tenant_id = $2 ORDER BY ar.assessment_type`, [caseId, tenantId]),
-    client.query(`SELECT ld.*, av.version_label, av.model_id, COALESCE(jsonb_agg(jsonb_build_object('status', lce.status, 'evidence', lce.evidence, 'condition_id', lce.condition_id)) FILTER (WHERE lce.id IS NOT NULL), '[]'::jsonb) AS condition_evaluations FROM licence_determinations ld JOIN agent_versions av ON av.id = ld.agent_version_id LEFT JOIN licence_condition_evaluations lce ON lce.determination_id = ld.id WHERE ld.case_id = $1 AND ld.tenant_id = $2 GROUP BY ld.id, av.id ORDER BY ld.id DESC LIMIT 1`, [caseId, tenantId]),
-    client.query(`SELECT ae.*, COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS actor_name FROM audit_events ae LEFT JOIN users u ON u.id = ae.actor_id WHERE ae.case_id = $1 AND ae.tenant_id = $2 ORDER BY ae.occurred_at, ae.sequence_no`, [caseId, tenantId]),
-    client.query(`SELECT count(*)::int AS count FROM case_products WHERE case_id = $1 AND tenant_id = $2`, [caseId, tenantId]),
-    client.query(`SELECT urgency, status, count(*)::int AS count FROM case_recommended_actions WHERE case_id = $1 AND tenant_id = $2 GROUP BY urgency, status`, [caseId, tenantId])
-  ]);
+  const caseResult = await client.query(
+    `SELECT c.*, t.name AS tenant_name,
+            COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS submitted_by_name
+       FROM compliance_cases c
+       JOIN tenants t ON t.id = c.tenant_id
+       LEFT JOIN users u ON u.id = c.decided_by
+      WHERE c.id = $1 AND c.tenant_id = $2`,
+    [caseId, tenantId]
+  );
+  const documents = await client.query(`SELECT id, document_type, original_filename, detected_language, extraction_status, extracted_fields, extraction_confidence_avg, extraction_agent_version_id, created_at FROM case_documents WHERE case_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`, [caseId, tenantId]);
+  const screenings = await client.query(`SELECT sr.*, ls.name AS list_name, sen.raw_name AS matched_entity_name FROM screening_results sr JOIN list_sources ls ON ls.code = sr.source_code LEFT JOIN sanctions_entries se ON se.id = sr.matched_entry_id LEFT JOIN sanctions_entry_names sen ON sen.entry_id = se.id AND sen.name_type = 'PRIMARY' WHERE sr.case_id = $1 AND sr.tenant_id = $2 ORDER BY sr.screened_at, sr.source_code`, [caseId, tenantId]);
+  const classifications = await client.query(`SELECT cr.*, av.version_label, av.model_id FROM classification_results cr JOIN agent_versions av ON av.id = cr.agent_version_id WHERE cr.case_id = $1 AND cr.tenant_id = $2 ORDER BY cr.created_at DESC`, [caseId, tenantId]);
+  const classificationRuns = await client.query(`SELECT car.*, av.version_label, av.model_id FROM classification_agent_runs car JOIN agent_versions av ON av.id = car.agent_version_id WHERE car.tenant_id = $1 AND car.classification_result_id IN (SELECT id FROM classification_results WHERE case_id = $2 AND tenant_id = $1) ORDER BY car.created_at`, [tenantId, caseId]);
+  const jobs = await client.query(`SELECT status, attempts, error_code, error_detail, created_at, claimed_at, completed_at FROM classification_jobs WHERE case_id = $1 AND tenant_id = $2 ORDER BY created_at`, [caseId, tenantId]);
+  const assessments = await client.query(`SELECT ar.*, av.version_label, av.model_id FROM assessment_results ar JOIN agent_versions av ON av.id = ar.agent_version_id WHERE ar.case_id = $1 AND ar.tenant_id = $2 ORDER BY ar.assessment_type`, [caseId, tenantId]);
+  const determination = await client.query(`SELECT ld.*, av.version_label, av.model_id, COALESCE(jsonb_agg(jsonb_build_object('status', lce.status, 'evidence', lce.evidence, 'condition_id', lce.condition_id)) FILTER (WHERE lce.id IS NOT NULL), '[]'::jsonb) AS condition_evaluations FROM licence_determinations ld JOIN agent_versions av ON av.id = ld.agent_version_id LEFT JOIN licence_condition_evaluations lce ON lce.determination_id = ld.id WHERE ld.case_id = $1 AND ld.tenant_id = $2 GROUP BY ld.id, av.id ORDER BY ld.id DESC LIMIT 1`, [caseId, tenantId]);
+  const audits = await client.query(`SELECT ae.*, COALESCE(NULLIF(to_jsonb(u)->>'display_name', ''), u.email) AS actor_name FROM audit_events ae LEFT JOIN users u ON u.id = ae.actor_id WHERE ae.case_id = $1 AND ae.tenant_id = $2 ORDER BY ae.occurred_at, ae.sequence_no`, [caseId, tenantId]);
+  const products = await client.query(`SELECT count(*)::int AS count FROM case_products WHERE case_id = $1 AND tenant_id = $2`, [caseId, tenantId]);
+  const recommendedActions = await client.query(`SELECT urgency, status, count(*)::int AS count FROM case_recommended_actions WHERE case_id = $1 AND tenant_id = $2 GROUP BY urgency, status`, [caseId, tenantId]);
   const caseRecord = caseResult.rows[0];
   if (!caseRecord) return null;
   const data = {

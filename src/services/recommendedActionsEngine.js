@@ -127,67 +127,65 @@ async function loadCaseContext(client, tenantId, caseId) {
   );
   const record = caseResult.rows[0];
   if (!record) return null;
-  const [screenings, classifications, determinations, conditions, documents, parties, overrides] = await Promise.all([
-    client.query(
-      `SELECT sr.*, p.legal_name AS party_name, sen.raw_name AS matched_entity
-         FROM screening_results sr
-         LEFT JOIN parties p ON p.id = sr.party_id AND p.tenant_id = sr.tenant_id
-         LEFT JOIN sanctions_entries se ON se.id = sr.matched_entry_id
-         LEFT JOIN LATERAL (
-           SELECT raw_name
-             FROM sanctions_entry_names
-            WHERE entry_id = se.id
-            ORDER BY CASE WHEN name_type = 'PRIMARY' THEN 0 ELSE 1 END, id
-            LIMIT 1
-         ) sen ON TRUE
-        WHERE sr.case_id = $1 AND sr.tenant_id = $2
-        ORDER BY sr.top_score DESC, sr.screened_at DESC`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT *
-         FROM classification_results
-        WHERE case_id = $1 AND tenant_id = $2
-        ORDER BY created_at DESC`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT *
-         FROM licence_determinations
-        WHERE case_id = $1 AND tenant_id = $2
-        ORDER BY id DESC
-        LIMIT 1`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT lce.*, ld.outcome, ld.exception_code
-         FROM licence_condition_evaluations lce
-         JOIN licence_determinations ld ON ld.id = lce.determination_id
-        WHERE ld.case_id = $1 AND lce.tenant_id = $2`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT *
-         FROM case_documents
-        WHERE case_id = $1 AND tenant_id = $2
-        ORDER BY created_at DESC`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT cp.party_id, cp.party_role, p.legal_name, p.country_code
-         FROM case_parties cp
-         JOIN parties p ON p.id = cp.party_id AND p.tenant_id = cp.tenant_id
-        WHERE cp.case_id = $1 AND cp.tenant_id = $2`,
-      [caseId, tenantId]
-    ),
-    client.query(
-      `SELECT *
-         FROM override_records
-        WHERE case_id = $1 AND tenant_id = $2
-        ORDER BY created_at DESC`,
-      [caseId, tenantId]
-    )
-  ]);
+  const screenings = await client.query(
+    `SELECT sr.*, p.legal_name AS party_name, sen.raw_name AS matched_entity
+       FROM screening_results sr
+       LEFT JOIN parties p ON p.id = sr.party_id AND p.tenant_id = sr.tenant_id
+       LEFT JOIN sanctions_entries se ON se.id = sr.matched_entry_id
+       LEFT JOIN LATERAL (
+         SELECT raw_name
+           FROM sanctions_entry_names
+          WHERE entry_id = se.id
+          ORDER BY CASE WHEN name_type = 'PRIMARY' THEN 0 ELSE 1 END, id
+          LIMIT 1
+       ) sen ON TRUE
+      WHERE sr.case_id = $1 AND sr.tenant_id = $2
+      ORDER BY sr.top_score DESC, sr.screened_at DESC`,
+    [caseId, tenantId]
+  );
+  const classifications = await client.query(
+    `SELECT *
+       FROM classification_results
+      WHERE case_id = $1 AND tenant_id = $2
+      ORDER BY created_at DESC`,
+    [caseId, tenantId]
+  );
+  const determinations = await client.query(
+    `SELECT *
+       FROM licence_determinations
+      WHERE case_id = $1 AND tenant_id = $2
+      ORDER BY id DESC
+      LIMIT 1`,
+    [caseId, tenantId]
+  );
+  const conditions = await client.query(
+    `SELECT lce.*, ld.outcome, ld.exception_code
+       FROM licence_condition_evaluations lce
+       JOIN licence_determinations ld ON ld.id = lce.determination_id
+      WHERE ld.case_id = $1 AND lce.tenant_id = $2`,
+    [caseId, tenantId]
+  );
+  const documents = await client.query(
+    `SELECT *
+       FROM case_documents
+      WHERE case_id = $1 AND tenant_id = $2
+      ORDER BY created_at DESC`,
+    [caseId, tenantId]
+  );
+  const parties = await client.query(
+    `SELECT cp.party_id, cp.party_role, p.legal_name, p.country_code
+       FROM case_parties cp
+       JOIN parties p ON p.id = cp.party_id AND p.tenant_id = cp.tenant_id
+      WHERE cp.case_id = $1 AND cp.tenant_id = $2`,
+    [caseId, tenantId]
+  );
+  const overrides = await client.query(
+    `SELECT *
+       FROM override_records
+      WHERE case_id = $1 AND tenant_id = $2
+      ORDER BY created_at DESC`,
+    [caseId, tenantId]
+  );
   const [evaluation] = await evaluateCases(client, tenantId, [record]);
   return {
     record,
