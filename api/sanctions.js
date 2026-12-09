@@ -4,6 +4,7 @@ const { writeAudit } = require('./audit');
 const { ApiError } = require('./errors');
 const { uuidV7 } = require('./db');
 const { assertSystemTransition } = require('./workflow');
+const matchingService = require('./services/matching');
 
 async function activeListVersions(client, freshnessHours, requiredSourceCodes) {
   const sourceFilter = requiredSourceCodes?.length
@@ -132,21 +133,8 @@ async function loadScreeningSubjects(client, caseId) {
   }));
 }
 
-async function requestMatch(config, subject) {
-  let response;
-  try {
-    response = await fetch(`${config.matchingServiceUrl}/screen`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: subject.name, script: subject.script, country: subject.country }),
-      signal: AbortSignal.timeout(10_000)
-    });
-  } catch {
-    throw new ApiError(503, 'AGENT_UNAVAILABLE');
-  }
-  if (!response.ok) throw new ApiError(503, 'AGENT_UNAVAILABLE');
-  const payload = await response.json();
-  if (!Array.isArray(payload.candidates)) throw new ApiError(503, 'AGENT_UNAVAILABLE');
+async function requestMatch(client, subject) {
+  const payload = await matchingService.screen(client, subject.name, subject.script, subject.country || null);
   return payload.candidates;
 }
 
@@ -267,7 +255,7 @@ async function screenCase(client, config, { tenantId, caseRecord }) {
       [caseRecord.id, subject.partyId]
     );
     const excluded = new Set(exclusions.rows.map((row) => `${row.source_code}:${row.matched_entry_id}`));
-    const candidates = (await requestMatch(config, subject))
+    const candidates = (await requestMatch(client, subject))
       .filter((candidate) => !excluded.has(`${candidate.source_list}:${candidate.sanctions_entry_id}`));
     const evidence = await loadCandidateEvidence(
       client,
