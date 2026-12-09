@@ -1305,15 +1305,13 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
         RETURNING id, case_ref, state, case_version`,
       [request.params.id, request.auth.tenant_id, ...values]
     );
-    await Promise.all([
-      client.query(`DELETE FROM screening_review_decisions WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`DELETE FROM screening_results WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`DELETE FROM classification_results WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`DELETE FROM assessment_results WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`DELETE FROM licence_determinations WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`DELETE FROM override_records WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`DELETE FROM case_amendments WHERE tenant_id = $1 AND case_id = $2 AND next_version = $3`, [request.auth.tenant_id, request.params.id, updated.rows[0].case_version])
-    ]);
+    await client.query(`DELETE FROM screening_review_decisions WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]);
+    await client.query(`DELETE FROM screening_results WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]);
+    await client.query(`DELETE FROM classification_results WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]);
+    await client.query(`DELETE FROM assessment_results WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]);
+    await client.query(`DELETE FROM licence_determinations WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]);
+    await client.query(`DELETE FROM override_records WHERE tenant_id = $1 AND case_id = $2`, [request.auth.tenant_id, request.params.id]);
+    await client.query(`DELETE FROM case_amendments WHERE tenant_id = $1 AND case_id = $2 AND next_version = $3`, [request.auth.tenant_id, request.params.id, updated.rows[0].case_version]);
     await client.query(
       `INSERT INTO case_amendments (tenant_id, case_id, previous_version, next_version, reason, changed_fields, created_by)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
@@ -1547,41 +1545,36 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     const client = response.locals.dbClient;
     const tenantId = request.auth.tenant_id;
 
-    const [volumeResult, classificationResult, stateResult] = await Promise.all([
-      // Case throughput: total and last 30 days
-      client.query(
-        `SELECT count(*)::int                                                                        AS total_cases,
-                count(*) FILTER (WHERE created_at >= now() - interval '30 days')::int               AS cases_last_30d,
-                round(count(*) FILTER (WHERE created_at >= now() - interval '30 days')::numeric / 30, 2)
-                                                                                                     AS cases_per_day
-           FROM compliance_cases
-          WHERE tenant_id = $1`,
-        [tenantId]
-      ),
-      // Classification rate: cases that have at least one classification result
-      client.query(
-        `SELECT round(
-                  100.0 * count(DISTINCT c.id) FILTER (WHERE cr.case_id IS NOT NULL)
-                  / NULLIF(count(DISTINCT c.id), 0),
-                  1
-                ) AS classification_rate,
-                count(DISTINCT cr.case_id)::int AS classified_cases
-           FROM compliance_cases c
-           LEFT JOIN classification_results cr ON cr.case_id = c.id AND cr.tenant_id = c.tenant_id
-          WHERE c.tenant_id = $1
-            AND c.created_at >= now() - interval '90 days'`,
-        [tenantId]
-      ),
-      // State distribution
-      client.query(
-        `SELECT state, count(*)::int AS count
-           FROM compliance_cases
-          WHERE tenant_id = $1
-          GROUP BY state
-          ORDER BY count DESC`,
-        [tenantId]
-      ),
-    ]);
+    const volumeResult = await client.query(
+      `SELECT count(*)::int                                                                        AS total_cases,
+              count(*) FILTER (WHERE created_at >= now() - interval '30 days')::int               AS cases_last_30d,
+              round(count(*) FILTER (WHERE created_at >= now() - interval '30 days')::numeric / 30, 2)
+                                                                                                   AS cases_per_day
+         FROM compliance_cases
+        WHERE tenant_id = $1`,
+      [tenantId]
+    );
+    const classificationResult = await client.query(
+      `SELECT round(
+                100.0 * count(DISTINCT c.id) FILTER (WHERE cr.case_id IS NOT NULL)
+                / NULLIF(count(DISTINCT c.id), 0),
+                1
+              ) AS classification_rate,
+              count(DISTINCT cr.case_id)::int AS classified_cases
+         FROM compliance_cases c
+         LEFT JOIN classification_results cr ON cr.case_id = c.id AND cr.tenant_id = c.tenant_id
+        WHERE c.tenant_id = $1
+          AND c.created_at >= now() - interval '90 days'`,
+      [tenantId]
+    );
+    const stateResult = await client.query(
+      `SELECT state, count(*)::int AS count
+         FROM compliance_cases
+        WHERE tenant_id = $1
+        GROUP BY state
+        ORDER BY count DESC`,
+      [tenantId]
+    );
 
     // Agent latency: derive from classification_agent_runs if available
     let agentLatency = null;

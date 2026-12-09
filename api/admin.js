@@ -504,8 +504,7 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
 
   router.get('/overview', ...platformChain, asyncHandler(async (request, response) => {
     await complete(request, response, async (client) => {
-      const [kpis, pipeline] = await Promise.all([
-        client.query(`
+      const kpis = await client.query(`
           SELECT
             (SELECT COUNT(*)::int FROM tenants WHERE status = 'ACTIVE') AS total_tenants,
             (SELECT COUNT(*)::int FROM compliance_cases
@@ -515,14 +514,13 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
             (SELECT COUNT(*)::int FROM screening_results
               WHERE status = 'CONFIRMED_HIT'
                 AND screened_at >= now() - interval '30 days') AS sanctions_hits
-        `),
-        client.query(`
+        `);
+      const pipeline = await client.query(`
           SELECT state, COUNT(*)::int AS count
             FROM compliance_cases
            GROUP BY state
            ORDER BY state
-        `)
-      ]);
+        `);
       return {
         kpis: kpis.rows[0],
         pipeline: Object.fromEntries(pipeline.rows.map((row) => [row.state, row.count]))
@@ -1759,20 +1757,18 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
       return response.status(200).json(uaeStatsCache);
     }
     return complete(request, response, async (client) => {
-      const [statsResult, lastImportResult] = await Promise.all([
-        client.query(
-          `SELECT
-             COUNT(*)::int AS total,
-             COUNT(*) FILTER (WHERE controlled_good)::int AS controlled,
-             COUNT(*) FILTER (WHERE needs_declaration)::int AS needs_declaration,
-             COUNT(*) FILTER (WHERE good_type = 'Chemical')::int AS chemicals,
-             COUNT(*) FILTER (WHERE good_type != 'Chemical')::int AS strategic_goods
-           FROM uae_control_list_entries`
-        ),
-        client.query(
-          `SELECT imported_at FROM uae_control_list_entries ORDER BY imported_at DESC LIMIT 1`
-        )
-      ]);
+      const statsResult = await client.query(
+        `SELECT
+           COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE controlled_good)::int AS controlled,
+           COUNT(*) FILTER (WHERE needs_declaration)::int AS needs_declaration,
+           COUNT(*) FILTER (WHERE good_type = 'Chemical')::int AS chemicals,
+           COUNT(*) FILTER (WHERE good_type != 'Chemical')::int AS strategic_goods
+         FROM uae_control_list_entries`
+      );
+      const lastImportResult = await client.query(
+        `SELECT imported_at FROM uae_control_list_entries ORDER BY imported_at DESC LIMIT 1`
+      );
       uaeStatsCache = {
         stats: statsResult.rows[0],
         last_imported_at: lastImportResult.rows[0]?.imported_at || null
@@ -1806,17 +1802,15 @@ function adminRouter({ middleware, userManagement = createUserManagement(), audi
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     return complete(request, response, async (client) => {
-      const [rows, countResult] = await Promise.all([
-        client.query(
-          `SELECT id, seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
-                  controlled_good, needs_declaration, under_list_of, imported_at
-             FROM uae_control_list_entries ${where}
-            ORDER BY seq_no
-            LIMIT ${pageSize} OFFSET ${offset}`,
-          params
-        ),
-        client.query(`SELECT COUNT(*)::int AS total FROM uae_control_list_entries ${where}`, params)
-      ]);
+      const rows = await client.query(
+        `SELECT id, seq_no, good_type, cas_number, hs_code, scientific_name, product_name,
+                controlled_good, needs_declaration, under_list_of, imported_at
+           FROM uae_control_list_entries ${where}
+          ORDER BY seq_no
+          LIMIT ${pageSize} OFFSET ${offset}`,
+        params
+      );
+      const countResult = await client.query(`SELECT COUNT(*)::int AS total FROM uae_control_list_entries ${where}`, params);
       return { entries: rows.rows, total: countResult.rows[0].total, page, page_size: pageSize };
     });
   }));

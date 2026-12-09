@@ -30,12 +30,10 @@ function featuresRouter({ middleware }) {
     if (query.length < 2) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['q'] });
     const like = `%${query}%`;
     const client = response.locals.dbClient;
-    const [cases, parties, documents, icpDocuments] = await Promise.all([
-      client.query(`SELECT id, case_ref AS label, state AS detail, 'CASE' AS type FROM compliance_cases WHERE tenant_id = $1 AND (case_ref ILIKE $2 OR product_description ILIKE $2 OR declared_end_use ILIKE $2) ORDER BY created_at DESC LIMIT 5`, [request.auth.tenant_id, like]),
-      client.query(`SELECT id, legal_name AS label, country_code AS detail, 'PARTY' AS type FROM parties WHERE tenant_id = $1 AND (legal_name ILIKE $2 OR arabic_name ILIKE $2 OR original_script_name ILIKE $2 OR registration_no ILIKE $2) ORDER BY legal_name LIMIT 5`, [request.auth.tenant_id, like]),
-      client.query(`SELECT id, original_filename AS label, document_type AS detail, 'DOCUMENT' AS type, case_id FROM case_documents WHERE tenant_id = $1 AND original_filename ILIKE $2 ORDER BY created_at DESC LIMIT 5`, [request.auth.tenant_id, like]),
-      client.query(`SELECT id, title AS label, document_type AS detail, 'ICP_DOCUMENT' AS type FROM icp_documents WHERE tenant_id = $1 AND title ILIKE $2 ORDER BY created_at DESC LIMIT 5`, [request.auth.tenant_id, like])
-    ]);
+    const cases = await client.query(`SELECT id, case_ref AS label, state AS detail, 'CASE' AS type FROM compliance_cases WHERE tenant_id = $1 AND (case_ref ILIKE $2 OR product_description ILIKE $2 OR declared_end_use ILIKE $2) ORDER BY created_at DESC LIMIT 5`, [request.auth.tenant_id, like]);
+    const parties = await client.query(`SELECT id, legal_name AS label, country_code AS detail, 'PARTY' AS type FROM parties WHERE tenant_id = $1 AND (legal_name ILIKE $2 OR arabic_name ILIKE $2 OR original_script_name ILIKE $2 OR registration_no ILIKE $2) ORDER BY legal_name LIMIT 5`, [request.auth.tenant_id, like]);
+    const documents = await client.query(`SELECT id, original_filename AS label, document_type AS detail, 'DOCUMENT' AS type, case_id FROM case_documents WHERE tenant_id = $1 AND original_filename ILIKE $2 ORDER BY created_at DESC LIMIT 5`, [request.auth.tenant_id, like]);
+    const icpDocuments = await client.query(`SELECT id, title AS label, document_type AS detail, 'ICP_DOCUMENT' AS type FROM icp_documents WHERE tenant_id = $1 AND title ILIKE $2 ORDER BY created_at DESC LIMIT 5`, [request.auth.tenant_id, like]);
     response.locals.result = { status: 200, body: { results: [...cases.rows, ...parties.rows, ...documents.rows, ...icpDocuments.rows].slice(0, 20) } };
     response.locals.auditEvent = { eventType: 'GLOBAL_SEARCH_PERFORMED', afterState: { query, result_count: response.locals.result.body.results.length } };
     next();
