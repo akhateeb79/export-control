@@ -144,6 +144,19 @@ async function orchestrate(caseId, tenantId, pgClient, services = {}) {
     throw new Error('Orchestrator services are not configured');
   }
 
+  // Session advisory lock keyed on the case: only one runner drives a case at a
+  // time, so the live afterCommit run and the recovery worker never collide.
+  const canLock = pgClient && typeof pgClient.connect === 'function';
+  const lockClient = canLock ? await pgClient.connect() : null;
+  let locked = false;
+  if (lockClient) {
+    try {
+      const r = await lockClient.query('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok', [`orch:${caseId}`]);
+      locked = r.rows[0]?.ok === true;
+    } catch { locked = false; }
+    if (!locked) { lockClient.release(); return { state: 'SKIPPED', reason: 'already_running' }; }
+  }
+
   try {
     const screening = await inTenantTransaction(pgClient, tenantId, async (client) => {
       const caseRecord = await loadCase(client, caseId, tenantId, true);
@@ -558,7 +571,74 @@ async function orchestrate(caseId, tenantId, pgClient, services = {}) {
     console.error(`Case orchestration failed for ${caseId}: ${error.code || 'ERROR'} ${error.message}`);
     await markFailed({ caseId, tenantId, pgClient, error });
     return { state: 'FAILED', error_code: error.code || 'ORCHESTRATION_FAILED' };
+  } finally {
+    if (lockClient) {
+      try { await lockClient.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [`orch:${caseId}`]); } catch { /* lock auto-releases on disconnect */ }
+      lockClient.release();
+    }
   }
 }
 
-module.exports = { orchestrate };
+// Find cases parked in a transient pipeline state with no audit activity for a
+// while — a signal the in-process orchestration run died (redeploy / restart)
+// and left them stranded.
+async function findStuckCases(pool, { staleSeconds, limit }) {
+  const result = await pool.query(
+    `SELECT c.id, c.tenant_id
+       FROM compliance_cases c
+      WHERE c.state IN ('SUBMITTED', 'SCREENING')
+        AND NOT EXISTS (
+          SELECT 1 FROM audit_events a
+           WHERE a.tenant_id = c.tenant_id AND a.case_id = c.id
+             AND a.occurred_at > now() - make_interval(secs => $1::int)
+        )
+      ORDER BY c.created_at
+      LIMIT $2`,
+    [staleSeconds, limit]
+  );
+  return result.rows;
+}
+
+// Periodic worker that re-drives stuck cases so they self-heal. The per-case
+// advisory lock in orchestrate() makes this safe: an actively-running case is
+// skipped, only a genuinely stalled one is resumed.
+function createOrchestrationRecoveryWorker({ pool, orchestrate: runOrchestration, config }) {
+  let timer = null;
+  let busy = false;
+  const staleSeconds = config.orchestrationStaleSeconds;
+  const limit = config.orchestrationRecoveryBatch;
+
+  async function tick() {
+    if (busy) return;
+    busy = true;
+    try {
+      const stuck = await findStuckCases(pool, { staleSeconds, limit });
+      for (const row of stuck) {
+        try {
+          const outcome = await runOrchestration(row.id, row.tenant_id);
+          if (outcome?.state && outcome.state !== 'SKIPPED') {
+            process.stdout.write(`Orchestration recovery re-drove case ${row.id} -> ${outcome.state}\n`);
+          }
+        } catch (error) {
+          process.stderr.write(`Orchestration recovery failed for ${row.id}: ${error.message}\n`);
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  return {
+    start() {
+      if (timer || !config.orchestrationRecoveryEnabled) return;
+      timer = setInterval(
+        () => tick().catch((error) => process.stderr.write(`Orchestration recovery error: ${error.message}\n`)),
+        config.orchestrationRecoveryPollMs
+      );
+    },
+    stop() { if (timer) clearInterval(timer); timer = null; },
+    tick
+  };
+}
+
+module.exports = { orchestrate, findStuckCases, createOrchestrationRecoveryWorker };

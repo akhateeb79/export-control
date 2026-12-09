@@ -8,6 +8,7 @@ if (process.env.NODE_ENV !== 'production') {
 
 const { createApp } = require('./app');
 const { createClassificationWorker } = require('./classification');
+const { orchestrate, createOrchestrationRecoveryWorker } = require('./orchestrator');
 const {
   createAuditMonitorScheduler,
   createDailyDigestScheduler,
@@ -19,6 +20,16 @@ const {
 const port = Number(process.env.API_PORT || 3000);
 const app = createApp();
 const worker = createClassificationWorker(app.locals.classifier, app.locals.config);
+const orchestrationRecoveryWorker = createOrchestrationRecoveryWorker({
+  pool: app.locals.pool,
+  config: app.locals.config,
+  orchestrate: (caseId, tenantId) => orchestrate(caseId, tenantId, app.locals.pool, {
+    config: app.locals.config,
+    classifier: app.locals.classifier,
+    licence: app.locals.licence,
+    notification: app.locals.notification
+  })
+});
 const scheduler = createSanctionsScheduler({ pool: app.locals.pool });
 const auditMonitorScheduler = createAuditMonitorScheduler({
   pool: app.locals.pool,
@@ -37,6 +48,10 @@ const retentionScheduler = createRetentionScheduler({
   notification: app.locals.notification
 });
 worker.start();
+orchestrationRecoveryWorker.start();
+if (app.locals.config.orchestrationRecoveryEnabled) {
+  process.stdout.write(`Orchestration recovery worker active (every ${app.locals.config.orchestrationRecoveryPollMs}ms, stale > ${app.locals.config.orchestrationStaleSeconds}s)\n`);
+}
 // Partition maintenance runs unconditionally — it's DB infrastructure, not a business scheduler
 createPartitionScheduler({ pool: app.locals.pool }).start();
 if (process.env.SMTP_ENABLED !== 'true') {
