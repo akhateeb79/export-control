@@ -1338,9 +1338,12 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     );
     if (!partyResult.rows[0]) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['party_id'] });
     await client.query(
+      `DELETE FROM case_parties WHERE tenant_id = $1 AND case_id = $2 AND party_id = $3`,
+      [request.auth.tenant_id, request.params.id, party_id]
+    );
+    await client.query(
       `INSERT INTO case_parties (id, tenant_id, case_id, party_id, party_role)
-       VALUES (gen_random_uuid(), $1, $2, $3, $4)
-       ON CONFLICT (tenant_id, case_id, party_id) DO UPDATE SET party_role = EXCLUDED.party_role`,
+       VALUES (gen_random_uuid(), $1, $2, $3, $4)`,
       [request.auth.tenant_id, request.params.id, party_id, party_role]
     );
     response.locals.result = { status: 200, body: { case_id: request.params.id, party_id, party_role, added: true } };
