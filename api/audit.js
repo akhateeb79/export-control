@@ -48,7 +48,7 @@ async function writeAudit(client, event) {
     `INSERT INTO audit_events (
        id, tenant_id, case_id, event_type, actor_type, actor_id, agent_version_id,
        before_state, after_state, rationale, prev_hash, entry_hash
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+     ) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7::uuid, $8::jsonb, $9::jsonb, $10, $11, $12)`,
     [
       auditId,
       event.tenantId,
