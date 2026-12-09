@@ -260,7 +260,31 @@ async function callAIAgent({
     }
   }
 
-  // ── Production routing: Anthropic → Gemini → Groq ────────────────────────
+  // ── Production routing ────────────────────────────────────────────────────
+  // AI_PRIMARY_PROVIDER=gemini routes Gemini → Anthropic → Groq (use when
+  // Anthropic credits are low). Default is Anthropic → Gemini → Groq.
+  const geminiFirst = (process.env.AI_PRIMARY_PROVIDER || '').toLowerCase() === 'gemini';
+
+  if (geminiFirst && geminiApiKey) {
+    console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash'} | Agent: ${agent_type || 'unknown'}`);
+    try {
+      return await callGemini({ apiKey: geminiApiKey, systemPrompt, userPrompt, maxTokens });
+    } catch (geminiError) {
+      console.warn(`Falling back from Gemini to Anthropic: ${geminiError.message}`);
+    }
+    if (anthropicApiKey) {
+      console.log(`Provider: Anthropic | Model: ${model} | Agent: ${agent_type || 'unknown'}`);
+      try {
+        return await callAnthropic({ apiKey: anthropicApiKey, model, systemPrompt, userPrompt, maxTokens, timeoutSeconds });
+      } catch (anthropicError) {
+        if (!groqApiKey) throw anthropicError;
+        console.warn(`Falling back from Anthropic to Groq: ${anthropicError.message}`);
+      }
+    }
+    return callGroqWithFallback({ apiKey: groqApiKey, systemPrompt, userPrompt, maxTokens, agentType: agent_type });
+  }
+
+  // Default: Anthropic → Gemini → Groq
   console.log(`Provider: Anthropic | Model: ${model} | Agent: ${agent_type || 'unknown'}`);
   try {
     return await callAnthropic({ apiKey: anthropicApiKey, model, systemPrompt, userPrompt, maxTokens, timeoutSeconds });
