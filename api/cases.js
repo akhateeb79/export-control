@@ -1724,16 +1724,14 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     if (!rationale) throw new ApiError(400, 'VALIDATION_FAILED', { fields: ['rationale'] });
 
     const client = response.locals.dbClient;
-    const result = await client.query(
+    const allHits = await client.query(
       `SELECT sr.id, sr.party_id, sr.matched_entry_id, sr.source_code, sr.top_score
          FROM screening_results sr
         WHERE sr.case_id = $1 AND sr.tenant_id = $2 AND sr.status = 'POTENTIAL_HIT'
-        ORDER BY sr.top_score DESC, sr.screened_at DESC
-        LIMIT 1`,
+        ORDER BY sr.top_score DESC, sr.screened_at DESC`,
       [request.params.id, request.auth.tenant_id]
     );
-    const screeningResult = result.rows[0];
-    if (!screeningResult) throw new ApiError(409, 'VALIDATION_FAILED', { state: 'NO_POTENTIAL_HIT' });
+    if (!allHits.rows.length) throw new ApiError(409, 'VALIDATION_FAILED', { state: 'NO_POTENTIAL_HIT' });
 
     const caseResult = await client.query(
       `SELECT * FROM compliance_cases WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
@@ -1759,23 +1757,25 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
       throw new ApiError(409, 'WORKFLOW_TRANSITION');
     }
 
-    await client.query(
-      `INSERT INTO screening_review_decisions (
-         id, tenant_id, case_id, party_id, screening_result_id,
-         matched_entry_id, source_code, decision, rationale, decided_by
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       ON CONFLICT (case_id, party_id, matched_entry_id, source_code)
-       DO UPDATE SET decision = EXCLUDED.decision,
-                     rationale = EXCLUDED.rationale,
-                     decided_by = EXCLUDED.decided_by,
-                     decided_at = now()
-       RETURNING id`,
-      [
-        crypto.randomUUID(), request.auth.tenant_id, caseRecord.id, screeningResult.party_id,
-        screeningResult.id, screeningResult.matched_entry_id, screeningResult.source_code,
-        decision, rationale, request.auth.user_id
-      ]
-    );
+    // Record decisions for all potential hits in one pass
+    for (const screeningResult of allHits.rows) {
+      await client.query(
+        `INSERT INTO screening_review_decisions (
+           id, tenant_id, case_id, party_id, screening_result_id,
+           matched_entry_id, source_code, decision, rationale, decided_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (case_id, party_id, matched_entry_id, source_code)
+         DO UPDATE SET decision = EXCLUDED.decision,
+                       rationale = EXCLUDED.rationale,
+                       decided_by = EXCLUDED.decided_by,
+                       decided_at = now()`,
+        [
+          crypto.randomUUID(), request.auth.tenant_id, caseRecord.id, screeningResult.party_id,
+          screeningResult.id, screeningResult.matched_entry_id, screeningResult.source_code,
+          decision, rationale, request.auth.user_id
+        ]
+      );
+    }
 
     if (decision === 'FALSE_POSITIVE_CONFIRMED') {
       await client.query(
@@ -1786,13 +1786,13 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
       );
       response.locals.result = {
         status: 202,
-        body: { case_id: caseRecord.id, status: 'SCREENING', orchestration: 'QUEUED' }
+        body: { case_id: caseRecord.id, status: 'SCREENING', orchestration: 'QUEUED', hits_cleared: allHits.rows.length }
       };
       response.locals.auditEvent = {
         caseId: caseRecord.id,
         eventType: 'FALSE_POSITIVE_CONFIRMED',
-        beforeState: { state: caseRecord.state, screening_result_id: screeningResult.id },
-        afterState: { state: 'SCREENING', screening_result_id: screeningResult.id },
+        beforeState: { state: caseRecord.state, hits_count: allHits.rows.length },
+        afterState: { state: 'SCREENING', hits_cleared: allHits.rows.length },
         rationale
       };
       response.locals.afterCommit = () => orchestrator?.(caseRecord.id, request.auth.tenant_id);
