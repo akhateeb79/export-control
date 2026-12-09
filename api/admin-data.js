@@ -360,26 +360,20 @@ async function writeDataAudit(client, request, eventType, beforeState, afterStat
 
 async function relatedDetail(client, key, id) {
   if (key === 'sanctions_entries') {
-    const [names, identifiers, matches] = await Promise.all([
-      client.query('SELECT * FROM sanctions_entry_names WHERE entry_id = $1 ORDER BY id', [id]),
-      client.query('SELECT * FROM sanctions_entry_identifiers WHERE entry_id = $1 ORDER BY id', [id]),
-      client.query('SELECT id, tenant_id, case_id, party_id, status, top_score, screened_at FROM screening_results WHERE matched_entry_id = $1 ORDER BY screened_at DESC LIMIT 100', [id])
-    ]);
+    const names = await client.query('SELECT * FROM sanctions_entry_names WHERE entry_id = $1 ORDER BY id', [id]);
+    const identifiers = await client.query('SELECT * FROM sanctions_entry_identifiers WHERE entry_id = $1 ORDER BY id', [id]);
+    const matches = await client.query('SELECT id, tenant_id, case_id, party_id, status, top_score, screened_at FROM screening_results WHERE matched_entry_id = $1 ORDER BY screened_at DESC LIMIT 100', [id]);
     return { names: names.rows, identifiers: identifiers.rows, screening_matches: matches.rows };
   }
   if (key === 'compliance_cases') {
-    const [parties, screening, events] = await Promise.all([
-      client.query('SELECT cp.*, p.legal_name, p.arabic_name, p.country_code FROM case_parties cp JOIN parties p ON p.id = cp.party_id WHERE cp.case_id = $1', [id]),
-      client.query('SELECT * FROM screening_results WHERE case_id = $1 ORDER BY screened_at DESC', [id]),
-      client.query('SELECT * FROM audit_events WHERE case_id = $1 ORDER BY sequence_no DESC LIMIT 100', [id])
-    ]);
+    const parties = await client.query('SELECT cp.*, p.legal_name, p.arabic_name, p.country_code FROM case_parties cp JOIN parties p ON p.id = cp.party_id WHERE cp.case_id = $1', [id]);
+    const screening = await client.query('SELECT * FROM screening_results WHERE case_id = $1 ORDER BY screened_at DESC', [id]);
+    const events = await client.query('SELECT * FROM audit_events WHERE case_id = $1 ORDER BY sequence_no DESC LIMIT 100', [id]);
     return { parties: parties.rows, screening_results: screening.rows, audit_events: events.rows };
   }
   if (key === 'parties') {
-    const [cases, screening] = await Promise.all([
-      client.query('SELECT c.id, c.case_ref, c.state, c.created_at, cp.party_role FROM case_parties cp JOIN compliance_cases c ON c.id = cp.case_id WHERE cp.party_id = $1 ORDER BY c.created_at DESC', [id]),
-      client.query('SELECT * FROM screening_results WHERE party_id = $1 ORDER BY screened_at DESC LIMIT 100', [id])
-    ]);
+    const cases = await client.query('SELECT c.id, c.case_ref, c.state, c.created_at, cp.party_role FROM case_parties cp JOIN compliance_cases c ON c.id = cp.case_id WHERE cp.party_id = $1 ORDER BY c.created_at DESC', [id]);
+    const screening = await client.query('SELECT * FROM screening_results WHERE party_id = $1 ORDER BY screened_at DESC LIMIT 100', [id]);
     return { case_history: cases.rows, screening_history: screening.rows };
   }
   if (key === 'agent_versions') {

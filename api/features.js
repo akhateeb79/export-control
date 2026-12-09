@@ -129,12 +129,10 @@ function featuresRouter({ middleware }) {
     const client = response.locals.dbClient;
     const party = await client.query(`SELECT id, legal_name, country_code, registration_no, address FROM parties WHERE tenant_id = $1 AND id = $2`, [request.auth.tenant_id, request.params.id]);
     if (!party.rows[0]) throw new ApiError(404, 'NOT_FOUND');
-    const [risk, watchlist, notes, documents] = await Promise.all([
-      client.query(`SELECT * FROM party_risk_profiles WHERE tenant_id = $1 AND party_id = $2`, [request.auth.tenant_id, request.params.id]),
-      client.query(`SELECT * FROM party_watchlist_entries WHERE tenant_id = $1 AND party_id = $2 ORDER BY created_at DESC`, [request.auth.tenant_id, request.params.id]),
-      client.query(`SELECT n.*, COALESCE(u.full_name,u.email) AS author_name FROM party_due_diligence_notes n LEFT JOIN users u ON u.id=n.created_by WHERE n.tenant_id=$1 AND n.party_id=$2 ORDER BY n.created_at DESC`, [request.auth.tenant_id, request.params.id]),
-      client.query(`SELECT id, document_type, original_filename, mime_type, size_bytes, uploaded_by, created_at FROM party_documents WHERE tenant_id=$1 AND party_id=$2 ORDER BY created_at DESC`, [request.auth.tenant_id, request.params.id])
-    ]);
+    const risk = await client.query(`SELECT * FROM party_risk_profiles WHERE tenant_id = $1 AND party_id = $2`, [request.auth.tenant_id, request.params.id]);
+    const watchlist = await client.query(`SELECT * FROM party_watchlist_entries WHERE tenant_id = $1 AND party_id = $2 ORDER BY created_at DESC`, [request.auth.tenant_id, request.params.id]);
+    const notes = await client.query(`SELECT n.*, COALESCE(u.full_name,u.email) AS author_name FROM party_due_diligence_notes n LEFT JOIN users u ON u.id=n.created_by WHERE n.tenant_id=$1 AND n.party_id=$2 ORDER BY n.created_at DESC`, [request.auth.tenant_id, request.params.id]);
+    const documents = await client.query(`SELECT id, document_type, original_filename, mime_type, size_bytes, uploaded_by, created_at FROM party_documents WHERE tenant_id=$1 AND party_id=$2 ORDER BY created_at DESC`, [request.auth.tenant_id, request.params.id]);
     response.locals.result = { status: 200, body: { party: party.rows[0], risk_profile: risk.rows[0] || null, watchlist: watchlist.rows, notes: notes.rows, documents: documents.rows } };
     response.locals.auditEvent = { eventType: 'PARTY_RISK_PROFILE_VIEWED', afterState: { party_id: request.params.id } };
     next();

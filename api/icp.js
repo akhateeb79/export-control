@@ -1151,13 +1151,11 @@ function icpRouter({ middleware, pool }) {
     const tid = request.auth.tenant_id;
     const client = response.locals.dbClient;
 
-    const [health, licences, disclosures, ittPolicy, redFlagCount] = await Promise.all([
-      calculateHealth(client, tid),
-      client.query(`SELECT count(*)::int AS c FROM export_licences WHERE tenant_id = $1 AND status = 'ACTIVE'`, [tid]),
-      client.query(`SELECT count(*)::int AS c FROM icp_self_disclosures WHERE tenant_id = $1`, [tid]),
-      client.query(`SELECT policy_documented, last_reviewed FROM icp_itt_policy WHERE tenant_id = $1 LIMIT 1`, [tid]),
-      client.query(`SELECT count(*)::int AS c FROM case_red_flag_assessments WHERE tenant_id = $1 AND flag_count > 0`, [tid])
-    ]);
+    const health = await calculateHealth(client, tid);
+    const licences = await client.query(`SELECT count(*)::int AS c FROM export_licences WHERE tenant_id = $1 AND status = 'ACTIVE'`, [tid]);
+    const disclosures = await client.query(`SELECT count(*)::int AS c FROM icp_self_disclosures WHERE tenant_id = $1`, [tid]);
+    const ittPolicy = await client.query(`SELECT policy_documented, last_reviewed FROM icp_itt_policy WHERE tenant_id = $1 LIMIT 1`, [tid]);
+    const redFlagCount = await client.query(`SELECT count(*)::int AS c FROM case_red_flag_assessments WHERE tenant_id = $1 AND flag_count > 0`, [tid]);
 
     const ittPol = ittPolicy.rows[0] || {};
     const hasActiveLicences = licences.rows[0]?.c > 0;

@@ -117,22 +117,20 @@ function partyRouter({ middleware }) {
 
   router.get('/:id', ...readChain, asyncHandler(async (request, response, next) => {
     const client = response.locals.dbClient;
-    const [partyResult, ownerResult] = await Promise.all([
-      client.query(
-         `SELECT id, legal_name, arabic_name, name_script, original_script_name, country_code,
-                address, address_type, registration_no, incorporated_on, website
-           FROM parties
-          WHERE tenant_id = $1 AND id = $2`,
-        [request.auth.tenant_id, request.params.id]
-      ),
-      client.query(
-        `SELECT id, owner_name, ownership_pct, source
-           FROM party_owners
-          WHERE tenant_id = $1 AND party_id = $2
-          ORDER BY ownership_pct DESC NULLS LAST, owner_name`,
-        [request.auth.tenant_id, request.params.id]
-      )
-    ]);
+    const partyResult = await client.query(
+      `SELECT id, legal_name, arabic_name, name_script, original_script_name, country_code,
+              address, address_type, registration_no, incorporated_on, website
+         FROM parties
+        WHERE tenant_id = $1 AND id = $2`,
+      [request.auth.tenant_id, request.params.id]
+    );
+    const ownerResult = await client.query(
+      `SELECT id, owner_name, ownership_pct, source
+         FROM party_owners
+        WHERE tenant_id = $1 AND party_id = $2
+        ORDER BY ownership_pct DESC NULLS LAST, owner_name`,
+      [request.auth.tenant_id, request.params.id]
+    );
     if (!partyResult.rows[0]) throw new ApiError(404, 'NOT_FOUND');
     response.locals.result = {
       status: 200,
