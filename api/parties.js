@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const express = require('express');
 const { ApiError, asyncHandler } = require('./errors');
 
-const PARTY_ROLES = ['INITIATOR', 'REVIEWER', 'COMPLIANCE_OFFICER', 'CLIENT_ADMIN', 'API_CLIENT', 'SUPER_ADMIN'];
+const PARTY_ROLES = ['INITIATOR', 'REVIEWER', 'COMPLIANCE_OFFICER', 'COMPLIANCE_ADMIN', 'CLIENT_ADMIN', 'API_CLIENT', 'SUPER_ADMIN'];
 const PARTY_READ_ROLES = [...PARTY_ROLES, 'COMPLIANCE_VIEWER'];
 
 function partyRouter({ middleware }) {
