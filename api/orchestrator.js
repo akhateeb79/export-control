@@ -145,17 +145,28 @@ async function orchestrate(caseId, tenantId, pgClient, services = {}) {
     throw new Error('Orchestrator services are not configured');
   }
 
-  // Session advisory lock keyed on the case: only one runner drives a case at a
-  // time, so the live afterCommit run and the recovery worker never collide.
+  // Transaction-scoped advisory lock keyed on the case: only one runner drives a
+  // case at a time, so the live afterCommit run and the recovery worker never
+  // collide. We hold the lock inside an open transaction on a dedicated
+  // connection for the whole run. A session-scoped lock would LEAK through the
+  // Supabase connection pooler if the process dies mid-run (redeploy / hung
+  // model call) — the pooler keeps the server session alive so the lock is never
+  // released. A transaction-scoped lock is released automatically when the
+  // server aborts the (idle-in-transaction) connection, so it can never leak.
   const canLock = pgClient && typeof pgClient.connect === 'function';
   const lockClient = canLock ? await pgClient.connect() : null;
   let locked = false;
   if (lockClient) {
     try {
-      const r = await lockClient.query('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok', [`orch:${caseId}`]);
+      await lockClient.query('BEGIN');
+      const r = await lockClient.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS ok', [`orch:${caseId}`]);
       locked = r.rows[0]?.ok === true;
     } catch { locked = false; }
-    if (!locked) { lockClient.release(); return { state: 'SKIPPED', reason: 'already_running' }; }
+    if (!locked) {
+      try { await lockClient.query('ROLLBACK'); } catch { /* connection may be gone */ }
+      lockClient.release();
+      return { state: 'SKIPPED', reason: 'already_running' };
+    }
   }
 
   try {
@@ -598,7 +609,10 @@ async function orchestrate(caseId, tenantId, pgClient, services = {}) {
     return { state: 'FAILED', error_code: error.code || 'ORCHESTRATION_FAILED' };
   } finally {
     if (lockClient) {
-      try { await lockClient.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [`orch:${caseId}`]); } catch { /* lock auto-releases on disconnect */ }
+      // Ending the transaction releases the xact-scoped advisory lock. If the
+      // connection is already broken the server will have aborted the
+      // transaction (and released the lock) on its own.
+      try { await lockClient.query('COMMIT'); } catch { /* server already ended the txn */ }
       lockClient.release();
     }
   }
