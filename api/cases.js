@@ -1724,6 +1724,10 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(request.query.page_size || '25', 10)));
     const clauses = ['tenant_id = $1'];
     const params = [request.auth.tenant_id];
+    // Archived cases are hidden from the list unless explicitly requested.
+    if (String(request.query.include_archived) !== 'true') {
+      clauses.push('archived_at IS NULL');
+    }
     for (const [column, operator, value] of [
       ['state', '=', request.query.status],
       ['created_at', '>=', request.query.date_from],
