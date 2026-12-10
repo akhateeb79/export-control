@@ -4,6 +4,7 @@ const { writeAudit } = require('./audit');
 const { beginTenantTransaction } = require('./db');
 const { assertSystemTransition } = require('./workflow');
 const { screenCase } = require('./sanctions');
+const { detectRedFlags } = require('./red-flags');
 const { generateRecommendedActions } = require('../src/services/recommendedActionsEngine');
 
 const CLASSIFICATION_TIMEOUT_MS = 5 * 60 * 1000;
@@ -381,6 +382,30 @@ async function orchestrate(caseId, tenantId, pgClient, services = {}) {
         afterState: {
           determination_id: result.determination_id,
           outcome: result.outcome
+        }
+      });
+      return result;
+    });
+
+    // Red flag & diversion-risk detection (BAFA ICP §5). Advisory: records which
+    // indicators the agent sees so the Red Flags step is evidenced; the officer
+    // still adjudicates. A model failure records an empty assessment rather than
+    // stalling the pipeline.
+    await inTenantTransaction(pgClient, tenantId, async (client) => {
+      const result = await detectRedFlags(client, {
+        tenantId,
+        caseId,
+        context: assessmentBundle.context,
+        config
+      });
+      await writeAudit(client, {
+        tenantId,
+        caseId,
+        eventType: 'ORCHESTRATION_RED_FLAG_COMPLETED',
+        actorType: 'SYSTEM',
+        afterState: {
+          flag_count: result.flagCount,
+          bafa_notification_required: result.bafaNotificationRequired
         }
       });
       return result;
