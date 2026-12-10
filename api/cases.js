@@ -1696,6 +1696,14 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
       [caseRecord.id, request.auth.tenant_id]
     );
     const evaluation = await getCaseEvaluation(client, request.auth.tenant_id, caseRecord);
+    const redFlag = await client.query(
+      `SELECT id, flags_identified, flag_count, investigation_notes,
+              investigation_completed, bafa_notification_required,
+              assessed_by, assessed_at
+         FROM case_red_flag_assessments
+        WHERE case_id = $1 AND tenant_id = $2`,
+      [caseRecord.id, request.auth.tenant_id]
+    );
     response.locals.result = {
       status: 200,
       body: {
@@ -1705,6 +1713,7 @@ function caseRouter({ middleware, config, classifier, licence, orchestrator, mod
         licence: licenceResults,
         documents: documents.rows,
         evaluation,
+        red_flag_assessment: redFlag.rows[0] || null,
         stale_warning: false
       }
     };

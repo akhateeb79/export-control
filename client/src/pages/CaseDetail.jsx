@@ -226,7 +226,11 @@ function buildAgentConfig(payload, lang) {
   const clearedHits    = screening.filter(isClearedHit).length;
   const hasAssess    = assessments.length >= 1;
   const hasEndUse    = assessments.length >= 2;
-  const hasRedFlag   = Boolean(eval_?.red_flags?.length || c.red_flag_assessment);
+  // Red flags come from the officer-entered case_red_flag_assessments row,
+  // surfaced by the detail endpoint as `red_flag_assessment`.
+  const redFlagAssessment = payload?.red_flag_assessment || null;
+  const redFlags = redFlagAssessment?.flags_identified || eval_?.red_flags || [];
+  const hasRedFlag   = Boolean(redFlagAssessment || eval_?.red_flags?.length);
   const hasCatchAll  = Boolean(c.catch_all_assessment);
   const hasLicence   = Boolean(licenceDet?.id);
   const hasRec       = Boolean(rec);
@@ -303,8 +307,12 @@ function buildAgentConfig(payload, lang) {
       short: isAr ? 'العلامات الحمراء' : 'Red Flags',
       status: stateFor(hasRedFlag),
       confidence: hasRedFlag ? 89 : null,
-      summary: hasRedFlag ? `${eval_?.red_flags?.length || 0} concern(s) identified` : (isAr ? 'بانتظار التحليل' : 'Red flag analysis pending'),
-      findings: eval_?.red_flags?.slice(0, 5).map(f => f.description || f) || (c.red_flag_assessment ? [String(c.red_flag_assessment).slice(0, 200)] : ['No results yet']),
+      summary: hasRedFlag
+        ? `${redFlags.length} concern(s) identified${redFlagAssessment?.investigation_completed ? ' · investigated' : ''}`
+        : (isAr ? 'بانتظار التحليل' : 'Red flag analysis pending'),
+      findings: redFlags.length
+        ? redFlags.slice(0, 5).map(f => f.description || f.flag || (typeof f === 'string' ? f : JSON.stringify(f)))
+        : ['No results yet'],
     },
     {
       id: 7,
