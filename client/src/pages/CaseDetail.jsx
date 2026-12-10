@@ -207,6 +207,10 @@ function buildAgentConfig(payload, lang) {
     ? payload.classifications
     : payload?.classifications?.results || [];
   const assessments = payload?.licence?.assessments || [];
+  // The licence payload nests the determination (id + outcome live here, not at
+  // the top level of `licence`).
+  const licenceDet = payload?.licence?.determination || null;
+  const licenceOutcome = licenceDet?.outcome || licenceDet?.result_outcome || null;
   const rec = c.unified_recommendation;
   const eval_ = payload?.evaluation;
 
@@ -224,7 +228,7 @@ function buildAgentConfig(payload, lang) {
   const hasEndUse    = assessments.length >= 2;
   const hasRedFlag   = Boolean(eval_?.red_flags?.length || c.red_flag_assessment);
   const hasCatchAll  = Boolean(c.catch_all_assessment);
-  const hasLicence   = Boolean(payload?.licence?.id);
+  const hasLicence   = Boolean(licenceDet?.id);
   const hasRec       = Boolean(rec);
 
   const stateFor = (has) => has ? 'completed' : (c.state === 'DRAFT' ? 'waiting' : 'running');
@@ -316,10 +320,10 @@ function buildAgentConfig(payload, lang) {
       name: isAr ? 'تقييم متطلبات رخصة التصدير' : 'Export Licence Requirement Assessment',
       short: isAr ? 'الترخيص' : 'Licence',
       status: stateFor(hasLicence),
-      confidence: hasLicence ? (payload?.licence?.licence_outcome === 'NO_LICENCE_REQUIRED' ? 97 : 85) : null,
-      summary: hasLicence ? `Outcome: ${payload.licence.licence_outcome || '—'}` : (isAr ? 'بانتظار التقييم' : 'Licence assessment pending'),
+      confidence: hasLicence ? (['NLR', 'NO_LICENCE_REQUIRED'].includes(licenceOutcome) ? 97 : 85) : null,
+      summary: hasLicence ? `Outcome: ${licenceOutcome || '—'}` : (isAr ? 'بانتظار التقييم' : 'Licence assessment pending'),
       findings: hasLicence
-        ? [`Outcome: ${payload.licence.licence_outcome || '—'}`, ...(payload.licence.reasoning ? [payload.licence.reasoning.slice(0, 200)] : [])]
+        ? [`Outcome: ${licenceOutcome || '—'}`, ...(licenceDet?.reasoning ? [licenceDet.reasoning.slice(0, 200)] : [])]
         : ['No results yet'],
     },
     {
