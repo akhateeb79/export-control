@@ -230,8 +230,6 @@ async function callAIAgent({
   const geminiApiKey    = config.geminiApiKey    || process.env.GEMINI_API_KEY;
   const isProduction    = (process.env.NODE_ENV || config.nodeEnv) === 'production';
   const arabic          = isArabicContent(detected_language, userPrompt);
-  const isDocAgent      = agent_type === 'DOCUMENT';
-  const preferGemini    = (isDocAgent || arabic) && Boolean(geminiApiKey);
 
   if (arabic) {
     console.log(`Arabic content detected — using Gemini-first routing | Agent: ${agent_type || 'unknown'}`);
@@ -263,13 +261,14 @@ async function callAIAgent({
   // ── Production routing ────────────────────────────────────────────────────
   // AI_PRIMARY_PROVIDER=gemini routes Gemini → Anthropic → Groq (use when
   // Anthropic credits are low). Default is Anthropic → Gemini → Groq.
-  // The DOCUMENT agent and Arabic content always prefer Gemini first regardless
-  // of the primary provider: Gemini's high-context window extracts far more
-  // fields than Haiku (observed 12 vs 3 on the same invoice), and handles
-  // Arabic better. Anthropic/Groq remain the fallbacks.
+  // Arabic content prefers Gemini first (better multilingual handling); the
+  // DOCUMENT agent follows the configured primary provider like every other
+  // agent (Haiku extracts the full field set; the parser tolerates its fenced
+  // output). Anthropic/Groq remain the fallbacks.
   const geminiFirst = (process.env.AI_PRIMARY_PROVIDER || '').toLowerCase() === 'gemini';
+  const preferGeminiFirst = geminiFirst || (arabic && Boolean(geminiApiKey));
 
-  if ((geminiFirst || preferGemini) && geminiApiKey) {
+  if (preferGeminiFirst && geminiApiKey) {
     console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite-preview-06-17'} | Agent: ${agent_type || 'unknown'}`);
     try {
       return await callGemini({ apiKey: geminiApiKey, systemPrompt, userPrompt, maxTokens });
