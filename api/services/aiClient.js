@@ -263,9 +263,13 @@ async function callAIAgent({
   // ── Production routing ────────────────────────────────────────────────────
   // AI_PRIMARY_PROVIDER=gemini routes Gemini → Anthropic → Groq (use when
   // Anthropic credits are low). Default is Anthropic → Gemini → Groq.
+  // The DOCUMENT agent and Arabic content always prefer Gemini first regardless
+  // of the primary provider: Gemini's high-context window extracts far more
+  // fields than Haiku (observed 12 vs 3 on the same invoice), and handles
+  // Arabic better. Anthropic/Groq remain the fallbacks.
   const geminiFirst = (process.env.AI_PRIMARY_PROVIDER || '').toLowerCase() === 'gemini';
 
-  if (geminiFirst && geminiApiKey) {
+  if ((geminiFirst || preferGemini) && geminiApiKey) {
     console.log(`Provider: Gemini | Model: ${process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite-preview-06-17'} | Agent: ${agent_type || 'unknown'}`);
     try {
       return await callGemini({ apiKey: geminiApiKey, systemPrompt, userPrompt, maxTokens });
